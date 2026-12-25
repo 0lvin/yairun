@@ -71,3 +71,8 @@ To evolve the client into an autonomous agent capable of multi-step execution, t
 ### E. Sub-Agent Delegation & Orchestration (`gemini_client/subagents.py`)
 - **Specialized Expert Sub-Agents:** Define modular sub-agents (e.g., codebase investigator, generalist, test runner) with targeted capabilities.
 - **Delegation Protocol:** Enable the orchestrator agent to delegate focused sub-tasks or complex investigations to sub-agents, consolidating execution histories and returning structured reports.
+
+### F. AIML (ALICE) Integration (`gemini_client/aiml.py` & `.agents/aiml/*.aiml`)
+- **AIML Parser / Engine:** Integrate an AIML (Artificial Intelligence Markup Language / ALICE) parser or interpreter engine to load and process AIML bot files located in `.agents/aiml/*.aiml`.
+- **Hybrid Conversation & Fallback:** Integrate AIML pattern matching alongside Gemini LLM generation, allowing deterministic AIML responses for patterned intents or fallback handling.
+- **AIML Tool / Skill:** Expose AIML bot querying as a tool or skill to the Gemini agent or CLI interface.
