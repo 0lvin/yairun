@@ -247,7 +247,7 @@ def test_cli_conversation_mode(monkeypatch, capsys):
             pass
 
     monkeypatch.setattr("gemini_runner.cli.GeminiClient", MockGeminiClient)
-    monkeypatch.setattr("sys.argv", ["gemini-runner"])
+    monkeypatch.setattr("sys.argv", ["yairun"])
 
     from gemini_runner.cli import main
 

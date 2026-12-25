@@ -32,12 +32,12 @@ export GEMINI_API_KEY="your-api-key"
 
 Run queries from the command line:
 ```bash
-gemini-runner "Write a haiku about coding." --temperature 0.5
+yairun "Write a haiku about coding." --temperature 0.5
 ```
 
 ### Conversation Mode & Built-in File Reading Tool
-- **Conversation Mode:** Run `gemini-runner` without a prompt to start an interactive multi-turn conversation session. Type `exit`, `quit`, or `q` to stop.
-- **File Reading Tool (`@filename`):** Mention any file in your prompt (e.g., `gemini-runner "Summarize @README.md"`) to automatically read and include the file content securely with workspace containment validation. The engine announces tool execution (`[Tool: Reading file ...]`).
+- **Conversation Mode:** Run `yairun` without a prompt to start an interactive multi-turn conversation session. Type `exit`, `quit`, or `q` to stop.
+- **File Reading Tool (`@filename`):** Mention any file in your prompt (e.g., `yairun "Summarize @README.md"`) to automatically read and include the file content securely with workspace containment validation. The engine announces tool execution (`[Tool: Reading file ...]`).
 
 ## Testing
 
