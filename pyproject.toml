@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=61.0.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gemini-runner"
+version = "0.1.0"
+description = "A lightweight execution engine for autonomous agents and skills with minimal user interaction and interactive clarification prompts, powered by Gemini API."
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "httpx>=0.24.0"
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.0.0",
+    "black>=26.12.0",
+    "pre-commit>=4.7.0"
+]
+
+[project.scripts]
+gemini-runner = "gemini_runner.cli:main"

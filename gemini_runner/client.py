@@ -1,0 +1,875 @@
+import json
+import os
+import re
+import sys
+import time
+from typing import Any
+
+import httpx
+
+TOOLS = {
+    "functionDeclarations": [
+        {
+            "name": "edit_file",
+            "description": "Replace text within a file in the workspace.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "file_path": {
+                        "type": "string",
+                        "description": "Path to the file to modify relative to workspace root.",
+                    },
+                    "old_string": {
+                        "type": "string",
+                        "description": "The exact literal text to replace.",
+                    },
+                    "new_string": {
+                        "type": "string",
+                        "description": "The exact literal text to replace old_string with.",
+                    },
+                    "allow_multiple": {
+                        "type": "boolean",
+                        "description": "If true, replace all occurrences of old_string. If false, fails if not exactly one occurrence is found.",
+                    },
+                },
+                "required": ["file_path", "old_string", "new_string"],
+            },
+        },
+        {
+            "name": "apply_patch",
+            "description": "Apply SEARCH/REPLACE block patches or unified diffs to one or more files in the workspace.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "patch_content": {
+                        "type": "string",
+                        "description": "Patch content containing file targets and SEARCH/REPLACE blocks or unified diff.",
+                    }
+                },
+                "required": ["patch_content"],
+            },
+        },
+        {
+            "name": "read_file",
+            "description": "Read the contents of a file in the workspace on demand.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "file_path": {
+                        "type": "string",
+                        "description": "Path to the file to read relative to workspace root.",
+                    }
+                },
+                "required": ["file_path"],
+            },
+        },
+        {
+            "name": "write_file",
+            "description": "Write complete content to a file in the workspace, creating missing parent directories.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "file_path": {
+                        "type": "string",
+                        "description": "Path to the file to write relative to workspace root.",
+                    },
+                    "content": {
+                        "type": "string",
+                        "description": "The complete content to write into the file.",
+                    },
+                },
+                "required": ["file_path", "content"],
+            },
+        },
+        {
+            "name": "list_directory",
+            "description": "List the names of files and subdirectories directly within a specified directory path.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "dir_path": {
+                        "type": "string",
+                        "description": "Path to the directory to list relative to workspace root (defaults to '.').",
+                    }
+                },
+                "required": [],
+            },
+        },
+        {
+            "name": "search_files",
+            "description": "Search for a regular expression pattern within file contents in the workspace.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "pattern": {
+                        "type": "string",
+                        "description": "Regular expression pattern to search for within file contents.",
+                    },
+                    "dir_path": {
+                        "type": "string",
+                        "description": "Optional subdirectory to search within relative to workspace root.",
+                    },
+                },
+                "required": ["pattern"],
+            },
+        },
+        {
+            "name": "run_shell_command",
+            "description": "Execute a given shell command in the workspace.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "command": {
+                        "type": "string",
+                        "description": "Exact bash command to execute.",
+                    }
+                },
+                "required": ["command"],
+            },
+        },
+        {
+            "name": "execute_script",
+            "description": "Execute a script file (Python or shell script) in the workspace.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "script_path": {
+                        "type": "string",
+                        "description": "Path to the script file relative to workspace root.",
+                    },
+                    "args": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Optional command-line arguments to pass to the script.",
+                    },
+                },
+                "required": ["script_path"],
+            },
+        },
+    ]
+}
+
+
+class GeminiClient:
+    """
+    A minimal, robust Python client for the Google Gemini API built with httpx.
+
+    Features:
+    - Synchronous generation with Gemini models (default: gemini-3.5-flash-lite).
+    - '@' file mention support (@filename) with automatic workspace safety validation.
+    - Intelligent rate-limit handling (429 / RESOURCE_EXHAUSTED) supporting Retry-After headers,
+      error details (retryDelay), and fallback exponential backoff.
+    """
+
+    DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
+    DEFAULT_MODEL = "gemini-3.5-flash-lite"
+    # DEFAULT_MODEL = "gemini-4-hydrogen"
+
+    def __init__(
+        self,
+        api_key: str | None = None,
+        model: str | None = None,
+        base_url: str | None = None,
+        timeout: float = 30.0,
+        max_retries: int = 3,
+        initial_backoff: float = 1.0,
+        transport: httpx.BaseTransport | None = None,
+        workspace_root: str | None = None,
+    ):
+        """
+        Initialize the Gemini client.
+
+        Args:
+            api_key: Google Gemini API key. If not provided, checks GEMINI_API_KEY or GOOGLE_API_KEY env vars.
+            model: Model name to use (defaults to gemini-3.5-flash-lite).
+            base_url: Base URL for Gemini API (defaults to v1beta endpoint).
+            timeout: Request timeout in seconds.
+            max_retries: Maximum number of retry attempts for rate-limit errors.
+            initial_backoff: Initial backoff duration in seconds for fallback retries.
+            transport: Optional custom httpx transport (useful for mocking during tests).
+            workspace_root: Root directory for resolving @file mentions securely.
+        """
+        self.api_key = (
+            api_key or os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
+        )
+        if not self.api_key:
+            raise ValueError(
+                "Gemini API key must be provided via api_key argument or "
+                "set in GEMINI_API_KEY or GOOGLE_API_KEY environment variables."
+            )
+        self.model = model or self.DEFAULT_MODEL
+        self.base_url = base_url or self.DEFAULT_BASE_URL
+        self.timeout = timeout
+        self.max_retries = max_retries
+        self.initial_backoff = initial_backoff
+        self.workspace_root = os.path.abspath(workspace_root or os.getcwd())
+        self.history: list[dict[str, Any]] = []
+
+        # Configure httpx client with optional custom transport (e.g. MockTransport)
+        client_kwargs: dict[str, Any] = {"timeout": self.timeout}
+        if transport:
+            client_kwargs["transport"] = transport
+        self._client = httpx.Client(**client_kwargs)
+
+    def _build_system_instruction(self, system_instruction: str | None = None) -> str:
+        """
+        Builds the system instruction, announcing the built-in tool capabilities
+        to the model.
+        """
+        tool_announcement = (
+            "System Tool Capability: You have access to built-in tools for file system and execution: "
+            "'read_file', 'write_file', 'edit_file', 'list_directory', 'search_files', 'run_shell_command', and 'execute_script'. "
+            "You can call these tool functions on demand as needed to inspect, modify, search, or execute code in the workspace."
+        )
+        if system_instruction:
+            return f"{tool_announcement}\n\n{system_instruction}"
+        return tool_announcement
+
+    def _execute_read_file(self, file_path: str) -> dict[str, Any]:
+        """
+        Executes the read_file tool securely within the workspace root.
+        """
+        abs_path = os.path.normpath(os.path.join(self.workspace_root, file_path))
+        if not abs_path.startswith(self.workspace_root):
+            return {
+                "error": f"Security error: File mention '{file_path}' resolves outside workspace root."
+            }
+
+        if not os.path.exists(abs_path) or not os.path.isfile(abs_path):
+            return {"error": f"File not found: {file_path}"}
+
+        try:
+            print(f"[Tool Execution: read_file('{file_path}')]")
+            with open(abs_path, "r", encoding="utf-8") as f:
+                content = f.read()
+            return {"content": content}
+        except Exception as e:
+            return {"error": f"Failed to read file '{file_path}': {e}"}
+
+    def _execute_write_file(self, file_path: str, content: str) -> dict[str, Any]:
+        """
+        Executes the write_file tool securely within the workspace root.
+        """
+        abs_path = os.path.normpath(os.path.join(self.workspace_root, file_path))
+        if not abs_path.startswith(self.workspace_root):
+            return {
+                "error": f"Security error: File path '{file_path}' resolves outside workspace root."
+            }
+        try:
+            print(f"[Tool Execution: write_file('{file_path}')]")
+            os.makedirs(os.path.dirname(abs_path), exist_ok=True)
+            with open(abs_path, "w", encoding="utf-8") as f:
+                f.write(content)
+            return {"success": True, "file_path": file_path}
+        except Exception as e:
+            return {"error": f"Failed to write file '{file_path}': {e}"}
+
+    def _execute_edit_file(
+        self,
+        file_path: str,
+        old_string: str,
+        new_string: str,
+        allow_multiple: bool = False,
+    ) -> dict[str, Any]:
+        """
+        Executes the edit_file tool securely within the workspace root.
+        """
+        abs_path = os.path.normpath(os.path.join(self.workspace_root, file_path))
+        if not abs_path.startswith(self.workspace_root):
+            return {
+                "error": f"Security error: File path '{file_path}' resolves outside workspace root."
+            }
+        if not os.path.exists(abs_path) or not os.path.isfile(abs_path):
+            return {"error": f"File not found: {file_path}"}
+        try:
+            print(f"[Tool Execution: edit_file('{file_path}')]")
+            with open(abs_path, "r", encoding="utf-8") as f:
+                content = f.read()
+
+            count = content.count(old_string)
+            if count == 0:
+                return {"error": f"old_string not found in file '{file_path}'."}
+            if not allow_multiple and count > 1:
+                return {
+                    "error": f"old_string occurs {count} times in file '{file_path}' (ambiguous). Set allow_multiple=True to replace all."
+                }
+
+            new_content = content.replace(old_string, new_string)
+            with open(abs_path, "w", encoding="utf-8") as f:
+                f.write(new_content)
+            return {"success": True, "file_path": file_path, "replacements": count}
+        except Exception as e:
+            return {"error": f"Failed to edit file '{file_path}': {e}"}
+
+    def _execute_apply_patch(self, patch_content: str) -> dict[str, Any]:
+        """
+        Executes the apply_patch tool supporting SEARCH/REPLACE blocks or unified diffs.
+        """
+        try:
+            print("[Tool Execution: apply_patch]")
+            if "<<<<<<< SEARCH" in patch_content:
+                lines = patch_content.splitlines()
+                current_file = None
+                i = 0
+                applied_files = []
+
+                while i < len(lines):
+                    line = lines[i]
+                    if line.startswith("--- ") or line.startswith("+++ "):
+                        parts = line.split(maxsplit=1)
+                        if len(parts) == 2:
+                            pc = parts[1].strip()
+                            if pc and pc != "/dev/null":
+                                current_file = (
+                                    pc.removeprefix("a/").removeprefix("b/")
+                                )
+                        i += 1
+                        continue
+                    elif line.startswith("file:"):
+                        current_file = line[5:].strip()
+                        i += 1
+                        continue
+
+                    if line.startswith("<<<<<<< SEARCH"):
+                        if not current_file:
+                            return {
+                                "error": "SEARCH block found without an active file path header."
+                            }
+
+                        search_lines = []
+                        i += 1
+                        while i < len(lines) and not lines[i].startswith("======="):
+                            search_lines.append(lines[i])
+                            i += 1
+                        if i < len(lines) and lines[i].startswith("======="):
+                            i += 1
+
+                        replace_lines = []
+                        while i < len(lines) and not lines[i].startswith(
+                            ">>>>>>> REPLACE"
+                        ):
+                            replace_lines.append(lines[i])
+                            i += 1
+                        if i < len(lines) and lines[i].startswith(">>>>>>> REPLACE"):
+                            i += 1
+
+                        old_str = "\n".join(search_lines)
+                        new_str = "\n".join(replace_lines)
+
+                        abs_path = os.path.normpath(
+                            os.path.join(self.workspace_root, current_file)
+                        )
+                        if not abs_path.startswith(self.workspace_root):
+                            return {
+                                "error": f"Security error: File path '{current_file}' resolves outside workspace root."
+                            }
+                        if not os.path.exists(abs_path) or not os.path.isfile(abs_path):
+                            return {"error": f"File not found: {current_file}"}
+
+                        with open(abs_path, "r", encoding="utf-8") as f:
+                            file_content = f.read()
+
+                        if old_str not in file_content:
+                            return {
+                                "error": f"SEARCH block content not found in file '{current_file}'."
+                            }
+
+                        file_content = file_content.replace(old_str, new_str, 1)
+                        with open(abs_path, "w", encoding="utf-8") as f:
+                            f.write(file_content)
+
+                        if current_file not in applied_files:
+                            applied_files.append(current_file)
+                    else:
+                        i += 1
+
+                return {"success": True, "modified_files": applied_files}
+            else:
+                import subprocess
+
+                res = subprocess.run(
+                    ["git", "apply", "-"],
+                    input=patch_content,
+                    capture_output=True,
+                    text=True,
+                    cwd=self.workspace_root,
+                )
+                if res.returncode == 0:
+                    return {
+                        "success": True,
+                        "output": "Patch applied successfully via git apply.",
+                    }
+                else:
+                    return {
+                        "error": f"Failed to apply patch via git apply: {res.stderr}"
+                    }
+        except Exception as e:
+            return {"error": f"Failed to apply patch: {e}"}
+
+    def _execute_list_directory(self, dir_path: str = ".") -> dict[str, Any]:
+        """
+        Executes the list_directory tool securely within the workspace root.
+        """
+        abs_path = os.path.normpath(os.path.join(self.workspace_root, dir_path))
+        if not abs_path.startswith(self.workspace_root):
+            return {
+                "error": f"Security error: Directory path '{dir_path}' resolves outside workspace root."
+            }
+        if not os.path.exists(abs_path) or not os.path.isdir(abs_path):
+            return {"error": f"Directory not found: {dir_path}"}
+        try:
+            print(f"[Tool Execution: list_directory('{dir_path}')]")
+            entries = sorted(os.listdir(abs_path))
+            items = []
+            for entry in entries:
+                full_entry_path = os.path.join(abs_path, entry)
+                is_dir = os.path.isdir(full_entry_path)
+                items.append({"name": entry, "is_directory": is_dir})
+            return {"directory": dir_path, "items": items}
+        except Exception as e:
+            return {"error": f"Failed to list directory '{dir_path}': {e}"}
+
+    def _execute_search_files(
+        self, pattern: str, dir_path: str = "."
+    ) -> dict[str, Any]:
+        """
+        Executes the search_files tool (grep search) within the workspace root.
+        """
+        abs_path = os.path.normpath(os.path.join(self.workspace_root, dir_path))
+        if not abs_path.startswith(self.workspace_root):
+            return {
+                "error": f"Security error: Directory path '{dir_path}' resolves outside workspace root."
+            }
+        if not os.path.exists(abs_path) or not os.path.isdir(abs_path):
+            return {"error": f"Directory not found: {dir_path}"}
+        try:
+            print(f"[Tool Execution: search_files('{pattern}', '{dir_path}')]")
+            regex = re.compile(pattern)
+            matches = []
+            for root, _, files in os.walk(abs_path):
+                if any(
+                    part.startswith(".")
+                    for part in os.path.relpath(root, self.workspace_root).split(os.sep)
+                    if part != "."
+                ):
+                    continue
+                for file in files:
+                    file_abs = os.path.join(root, file)
+                    rel_path = os.path.relpath(file_abs, self.workspace_root)
+                    try:
+                        with open(
+                            file_abs, "r", encoding="utf-8", errors="ignore"
+                        ) as f:
+                            for line_num, line in enumerate(f, 1):
+                                if regex.search(line):
+                                    matches.append(
+                                        {
+                                            "file_path": rel_path,
+                                            "line_number": line_num,
+                                            "line": line.strip(),
+                                        }
+                                    )
+                                    if len(matches) >= 100:
+                                        break
+                    except Exception:
+                        pass
+                    if len(matches) >= 100:
+                        break
+            return {"pattern": pattern, "matches": matches}
+        except Exception as e:
+            return {"error": f"Failed to search files: {e}"}
+
+    def _execute_run_shell_command(self, command: str) -> dict[str, Any]:
+        """
+        Executes a shell command in the workspace root.
+        """
+        try:
+            print(f"[Tool Execution: run_shell_command('{command}')]")
+            import subprocess
+
+            result = subprocess.run(
+                command,
+                shell=True,
+                capture_output=True,
+                text=True,
+                cwd=self.workspace_root,
+                timeout=60,
+            )
+            return {
+                "exit_code": result.returncode,
+                "stdout": result.stdout,
+                "stderr": result.stderr,
+            }
+        except Exception as e:
+            return {"error": f"Failed to execute shell command '{command}': {e}"}
+
+    def _execute_execute_script(
+        self, script_path: str, args: list[str] | None = None
+    ) -> dict[str, Any]:
+        """
+        Executes a script file (Python or shell script) in the workspace root.
+        """
+        abs_path = os.path.normpath(os.path.join(self.workspace_root, script_path))
+        if not abs_path.startswith(self.workspace_root):
+            return {
+                "error": f"Security error: Script path '{script_path}' resolves outside workspace root."
+            }
+        if not os.path.exists(abs_path) or not os.path.isfile(abs_path):
+            return {"error": f"Script not found: {script_path}"}
+        try:
+            print(f"[Tool Execution: execute_script('{script_path}')]")
+            import subprocess
+
+            cmd = (
+                [sys.executable, abs_path]
+                if script_path.endswith(".py")
+                else [abs_path]
+            )
+            if args:
+                cmd.extend(args)
+            result = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                cwd=self.workspace_root,
+                timeout=60,
+            )
+            return {
+                "exit_code": result.returncode,
+                "stdout": result.stdout,
+                "stderr": result.stderr,
+            }
+        except Exception as e:
+            return {"error": f"Failed to execute script '{script_path}': {e}"}
+
+    def _resolve_and_read_mentions(self, prompt: str) -> tuple[str, list[str]]:
+        """
+        Scans the user prompt for '@filename' patterns, reads the file contents securely
+        within the workspace root, and prepends them as structured context blocks.
+
+        Args:
+            prompt: The raw user prompt containing zero or more @file references.
+
+        Returns:
+            A tuple of (enriched_prompt, list_of_referenced_file_paths).
+
+        Raises:
+            ValueError: If a file mention resolves outside the workspace root (directory traversal protection).
+            FileNotFoundError: If a referenced file does not exist.
+            RuntimeError: If reading the file fails.
+        """
+        # Regex pattern matching @path/to/file (alphanumeric, underscores, hyphens, dots, slashes)
+        pattern = r"@([a-zA-Z0-9_\-\./]+)"
+
+        file_contents = []
+        referenced_files = set()
+
+        def replace_mention(match: re.Match) -> str:
+            file_path = match.group(1)
+            referenced_files.add(file_path)
+
+            # Resolve absolute path and enforce workspace containment security check
+            abs_path = os.path.normpath(os.path.join(self.workspace_root, file_path))
+            if not abs_path.startswith(self.workspace_root):
+                raise ValueError(
+                    f"Security error: File mention '{file_path}' resolves outside workspace root."
+                )
+
+            if not os.path.exists(abs_path) or not os.path.isfile(abs_path):
+                raise FileNotFoundError(f"Mentioned file not found: {file_path}")
+
+            try:
+                print(f"[Tool: Reading file '{file_path}']")
+                with open(abs_path, "r", encoding="utf-8") as f:
+                    content = f.read()
+                # Wrap file contents in clear delimiter blocks for the model
+                file_contents.append(
+                    f"--- BEGIN FILE: {file_path} ---\n{content}\n--- END FILE: {file_path} ---"
+                )
+                return f"[File: {file_path}]"
+            except Exception as e:
+                raise RuntimeError(
+                    f"Failed to read mentioned file '{file_path}': {e}"
+                ) from e
+
+        enriched_prompt = re.sub(pattern, replace_mention, prompt)
+
+        # Prepend accumulated file contexts if any files were referenced
+        if file_contents:
+            files_block = "\n\n".join(file_contents)
+            final_prompt = f"{files_block}\n\nUser Request:\n{enriched_prompt}"
+        else:
+            final_prompt = enriched_prompt
+
+        return final_prompt, list(referenced_files)
+
+    def _is_rate_limit_error(self, response: httpx.Response) -> bool:
+        """
+        Determines whether an HTTP response indicates a rate limit or quota exhaustion error.
+        Checks for HTTP 429 status code or RESOURCE_EXHAUSTED status / rate limit messages in JSON body.
+        """
+        if response.status_code == 429:
+            return True
+        try:
+            data = response.json()
+            error = data.get("error", {})
+            status = error.get("status", "")
+            message = error.get("message", "")
+            if (
+                status == "RESOURCE_EXHAUSTED"
+                or "rate limit" in message.lower()
+                or "quota" in message.lower()
+            ):
+                return True
+        except Exception:
+            pass
+        return False
+
+    def _get_retry_delay(
+        self, response: httpx.Response, fallback_backoff: float
+    ) -> float:
+        """
+        Extracts the precise retry delay specified by the API error response.
+
+        Priority order:
+        1. 'Retry-After' HTTP response header.
+        2. 'retryDelay' field inside error details (Google API RetryInfo format).
+        3. Parsed retry duration from error message text (e.g., "retry in 44s").
+        4. Fallback exponential backoff value.
+        """
+        # 1. Check Retry-After HTTP header
+        retry_after = response.headers.get("retry-after")
+        if retry_after:
+            try:
+                return float(retry_after)
+            except ValueError:
+                pass
+
+        # 2. Inspect response JSON body for structured details or message hints
+        try:
+            data = response.json()
+            error = data.get("error", {})
+
+            # Check error details list for retryDelay
+            details = error.get("details", [])
+            for detail in details:
+                retry_delay_str = detail.get("retryDelay") or detail.get("retry_delay")
+                if retry_delay_str:
+                    match = re.search(r"([0-9\.]+)", str(retry_delay_str))
+                    if match:
+                        return float(match.group(1))
+
+            # Parse retry duration from error message text
+            message = error.get("message", "")
+            match = re.search(
+                r"retry\s+(?:in|after)\s+([0-9\.]+)\s*s?", message, re.IGNORECASE
+            )
+            if match:
+                return float(match.group(1))
+        except Exception:
+            pass
+
+        # 3. Fall back to exponential backoff
+        return fallback_backoff
+
+    def generate_content(
+        self,
+        prompt: str,
+        system_instruction: str | None = None,
+        temperature: float = 0.7,
+    ) -> str:
+        """
+        Generates content using the Gemini API (stateless wrapper around chat).
+        """
+        old_history = list(self.history)
+        self.history = []
+        try:
+            return self.chat(
+                prompt=prompt,
+                system_instruction=system_instruction,
+                temperature=temperature,
+            )
+        finally:
+            self.history = old_history
+
+    def chat(
+        self,
+        prompt: str,
+        system_instruction: str | None = None,
+        temperature: float = 0.7,
+    ) -> str:
+        """
+        Sends a message in a multi-turn chat session, maintaining conversation history,
+        supporting function calling (tool execution like read_file on demand).
+        """
+        processed_prompt, _ = self._resolve_and_read_mentions(prompt)
+
+        # Append user message to history
+        self.history.append({"role": "user", "parts": [{"text": processed_prompt}]})
+
+        url = f"{self.base_url}/models/{self.model}:generateContent"
+        params = {"key": self.api_key}
+
+        eff_sys_inst = self._build_system_instruction(system_instruction)
+
+        # Agent loop for handling multi-turn generation and function calls
+        while True:
+            payload: dict[str, Any] = {
+                "contents": self.history,
+                "generationConfig": {"temperature": temperature},
+                "tools": [TOOLS],
+                "systemInstruction": {"parts": [{"text": eff_sys_inst}]},
+            }
+
+            last_exception = None
+            backoff = self.initial_backoff
+            response_data = None
+
+            for attempt in range(self.max_retries + 1):
+                try:
+                    print(f"Requested:{json.dumps(payload, indent=2)}")
+                    response = self._client.post(url, params=params, json=payload)
+
+                    if self._is_rate_limit_error(response):
+                        if attempt < self.max_retries:
+                            delay = self._get_retry_delay(response, backoff)
+                            time.sleep(delay)
+                            backoff *= 2
+                            continue
+
+                    response.raise_for_status()
+                    response_data = response.json()
+                    print(f"Responce:{json.dumps(response_data, indent=2)}")
+                    break
+
+                except (httpx.HTTPStatusError, httpx.RequestError) as e:
+                    last_exception = e
+                    if isinstance(e, httpx.HTTPStatusError):
+                        print(
+                            f"\nAPI Error Response text: {e.response.text}",
+                            file=sys.stderr,
+                        )
+                    if (
+                        isinstance(e, httpx.HTTPStatusError)
+                        and self._is_rate_limit_error(e.response)
+                        and attempt < self.max_retries
+                    ):
+                        delay = self._get_retry_delay(e.response, backoff)
+                        time.sleep(delay)
+                        backoff *= 2
+                        continue
+                    if attempt >= self.max_retries:
+                        if self.history and self.history[-1].get("role") == "user":
+                            self.history.pop()
+                        raise
+                except ValueError, KeyError, TypeError:
+                    if self.history and self.history[-1].get("role") == "user":
+                        self.history.pop()
+                    raise
+
+            if not response_data and last_exception:
+                if self.history and self.history[-1].get("role") == "user":
+                    self.history.pop()
+                raise last_exception
+
+            candidates = response_data.get("candidates", [])
+            if not candidates:
+                if self.history and self.history[-1].get("role") == "user":
+                    self.history.pop()
+                raise ValueError(f"No candidates returned in response: {response_data}")
+
+            content = candidates[0].get("content", {})
+            parts = content.get("parts", [])
+
+            # Check if model requested a function call
+            function_call_part = None
+            for p in parts:
+                if "functionCall" in p:
+                    function_call_part = p
+                    break
+
+            if function_call_part:
+                fc = function_call_part["functionCall"]
+                func_name = fc.get("name")
+                func_args = fc.get("args", {})
+
+                # Append model turn with functionCall to history
+                self.history.append({"role": "model", "parts": [function_call_part]})
+
+                if func_name == "read_file":
+                    tool_result = self._execute_read_file(
+                        func_args.get("file_path", "")
+                    )
+                elif func_name == "write_file":
+                    tool_result = self._execute_write_file(
+                        func_args.get("file_path", ""),
+                        func_args.get("content", ""),
+                    )
+                elif func_name == "edit_file":
+                    tool_result = self._execute_edit_file(
+                        func_args.get("file_path", ""),
+                        func_args.get("old_string", ""),
+                        func_args.get("new_string", ""),
+                        func_args.get("allow_multiple", False),
+                    )
+                elif func_name == "apply_patch":
+                    tool_result = self._execute_apply_patch(
+                        func_args.get("patch_content", "")
+                    )
+                elif func_name == "list_directory":
+                    tool_result = self._execute_list_directory(
+                        func_args.get("dir_path", ".")
+                    )
+                elif func_name == "search_files":
+                    tool_result = self._execute_search_files(
+                        func_args.get("pattern", ""),
+                        func_args.get("dir_path", "."),
+                    )
+                elif func_name == "run_shell_command":
+                    tool_result = self._execute_run_shell_command(
+                        func_args.get("command", "")
+                    )
+                elif func_name == "execute_script":
+                    tool_result = self._execute_execute_script(
+                        func_args.get("script_path", ""),
+                        func_args.get("args", None),
+                    )
+                else:
+                    tool_result = {"error": f"Unknown function: {func_name}"}
+
+                # Append function response turn to history
+                self.history.append(
+                    {
+                        "role": "user",
+                        "parts": [
+                            {
+                                "functionResponse": {
+                                    "name": func_name,
+                                    "response": tool_result,
+                                }
+                            }
+                        ],
+                    }
+                )
+                # Continue loop to send tool output back to model
+                continue
+
+            # Standard text response
+            if not parts:
+                if self.history and self.history[-1].get("role") == "user":
+                    self.history.pop()
+                raise ValueError(f"No parts returned in candidate content: {content}")
+
+            response_text = parts[0].get("text", "")
+            self.history.append({"role": "model", "parts": [{"text": response_text}]})
+            return response_text
+
+    def close(self):
+        """Close the underlying httpx client connection."""
+        self._client.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        self.close()

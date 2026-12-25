@@ -1,0 +1,670 @@
+import time
+
+import httpx
+import pytest
+
+from gemini_runner import GeminiClient
+
+
+def test_missing_api_key(monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    with pytest.raises(ValueError, match="Gemini API key must be provided"):
+        GeminiClient()
+
+
+def test_generate_content_success():
+    def mock_handler(request: httpx.Request) -> httpx.Response:
+        assert "generateContent" in str(request.url)
+        assert "key=fake-key" in str(request.url)
+
+        response_data = {
+            "candidates": [
+                {"content": {"parts": [{"text": "Hello from Gemini mock!"}]}}
+            ]
+        }
+        return httpx.Response(200, json=response_data)
+
+    transport = httpx.MockTransport(mock_handler)
+    with GeminiClient(api_key="fake-key", transport=transport) as client:
+        result = client.generate_content("Hello")
+        assert result == "Hello from Gemini mock!"
+
+
+def test_generate_content_error():
+    def mock_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(400, json={"error": {"message": "Bad Request"}})
+
+    transport = httpx.MockTransport(mock_handler)
+    with GeminiClient(api_key="fake-key", transport=transport) as client:
+        with pytest.raises(httpx.HTTPStatusError):
+            client.generate_content("Hello")
+
+
+def test_file_mention_resolution(tmp_path):
+    test_file = tmp_path / "sample.txt"
+    test_file.write_text("Hello from sample file content!", encoding="utf-8")
+
+    captured_requests = []
+
+    def mock_handler(request: httpx.Request) -> httpx.Response:
+        captured_requests.append(request)
+        response_data = {
+            "candidates": [{"content": {"parts": [{"text": "Processed file prompt."}]}}]
+        }
+        return httpx.Response(200, json=response_data)
+
+    transport = httpx.MockTransport(mock_handler)
+    with GeminiClient(
+        api_key="fake-key", transport=transport, workspace_root=str(tmp_path)
+    ) as client:
+        res = client.generate_content("Summarize @sample.txt please")
+        assert res == "Processed file prompt."
+
+        request_json = captured_requests[0].read()
+        import json
+
+        body = json.loads(request_json)
+        prompt_sent = body["contents"][0]["parts"][0]["text"]
+        assert "--- BEGIN FILE: sample.txt ---" in prompt_sent
+        assert "Hello from sample file content!" in prompt_sent
+
+
+def test_file_mention_not_found(tmp_path):
+    transport = httpx.MockTransport(lambda r: httpx.Response(200, json={}))
+    with (
+        GeminiClient(
+            api_key="fake-key", transport=transport, workspace_root=str(tmp_path)
+        ) as client,
+        pytest.raises(FileNotFoundError, match="Mentioned file not found"),
+    ):
+        client.generate_content("Check @nonexistent.txt")
+
+
+def test_file_mention_security_traversal(tmp_path):
+    transport = httpx.MockTransport(lambda r: httpx.Response(200, json={}))
+    with (
+        GeminiClient(
+            api_key="fake-key", transport=transport, workspace_root=str(tmp_path)
+        ) as client,
+        pytest.raises(ValueError, match="Security error: File mention"),
+    ):
+        client.generate_content("Check @../outside.txt")
+
+
+def test_rate_limit_retry_success():
+    attempts = 0
+
+    def mock_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        if attempts < 3:
+            return httpx.Response(
+                429,
+                json={
+                    "error": {
+                        "status": "RESOURCE_EXHAUSTED",
+                        "message": "Rate limit exceeded",
+                    }
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "candidates": [
+                    {"content": {"parts": [{"text": "Success after retry!"}]}}
+                ]
+            },
+        )
+
+    transport = httpx.MockTransport(mock_handler)
+    with GeminiClient(
+        api_key="fake-key", transport=transport, max_retries=3, initial_backoff=0.01
+    ) as client:
+        res = client.generate_content("Retry test")
+        assert res == "Success after retry!"
+        assert attempts == 3
+
+
+def test_rate_limit_retry_with_response_delay(monkeypatch):
+    # Mock time.sleep to record sleep duration
+    slept_durations = []
+    monkeypatch.setattr(time, "sleep", lambda secs: slept_durations.append(secs))
+
+    attempts = 0
+
+    def mock_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            # Test Retry-After header
+            return httpx.Response(
+                429,
+                headers={"retry-after": "5"},
+                json={"error": {"message": "Too many requests"}},
+            )
+        elif attempts == 2:
+            # Test error details retryDelay
+            return httpx.Response(
+                429,
+                json={
+                    "error": {
+                        "status": "RESOURCE_EXHAUSTED",
+                        "details": [{"retryDelay": "2.5s"}],
+                    }
+                },
+            )
+        return httpx.Response(
+            200, json={"candidates": [{"content": {"parts": [{"text": "Success!"}]}}]}
+        )
+
+    transport = httpx.MockTransport(mock_handler)
+    with GeminiClient(api_key="fake-key", transport=transport, max_retries=3) as client:
+        res = client.generate_content("Delay test")
+        assert res == "Success!"
+        assert attempts == 3
+        assert 5.0 in slept_durations
+        assert 2.5 in slept_durations
+
+
+def test_rate_limit_retry_exhaustion():
+    def mock_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            429,
+            json={
+                "error": {
+                    "status": "RESOURCE_EXHAUSTED",
+                    "message": "Rate limit exceeded",
+                }
+            },
+        )
+
+    transport = httpx.MockTransport(mock_handler)
+    with (
+        GeminiClient(
+            api_key="fake-key", transport=transport, max_retries=2, initial_backoff=0.01
+        ) as client,
+        pytest.raises(httpx.HTTPStatusError),
+    ):
+        client.generate_content("Exhaustion test")
+
+
+def test_client_chat_history():
+    responses = ["Hello there!", "I am doing well, thank you."]
+    call_count = 0
+
+    def mock_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal call_count
+        import json
+
+        body = json.loads(request.read())
+        contents = body["contents"]
+
+        if call_count == 0:
+            assert len(contents) == 1
+            assert contents[0]["role"] == "user"
+            assert contents[0]["parts"][0]["text"] == "Hi"
+        elif call_count == 1:
+            assert len(contents) == 3
+            assert contents[0]["role"] == "user"
+            assert contents[0]["parts"][0]["text"] == "Hi"
+            assert contents[1]["role"] == "model"
+            assert contents[1]["parts"][0]["text"] == "Hello there!"
+            assert contents[2]["role"] == "user"
+            assert contents[2]["parts"][0]["text"] == "How are you?"
+
+        res_text = responses[call_count]
+        call_count += 1
+        return httpx.Response(
+            200, json={"candidates": [{"content": {"parts": [{"text": res_text}]}}]}
+        )
+
+    transport = httpx.MockTransport(mock_handler)
+    with GeminiClient(api_key="fake-key", transport=transport) as client:
+        r1 = client.chat("Hi")
+        assert r1 == "Hello there!"
+        r2 = client.chat("How are you?")
+        assert r2 == "I am doing well, thank you."
+        assert len(client.history) == 4
+
+
+def test_cli_conversation_mode(monkeypatch, capsys):
+    inputs = iter(["What is Python?", "exit"])
+    monkeypatch.setattr("builtins.input", lambda prompt="": next(inputs))
+    monkeypatch.setenv("GEMINI_API_KEY", "fake-key")
+
+    class MockGeminiClient:
+        def __init__(self, *args, **kwargs):
+            self.history = []
+
+        def chat(self, prompt, system_instruction=None, temperature=0.7):
+            return f"Echo: {prompt}"
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+    monkeypatch.setattr("gemini_runner.cli.GeminiClient", MockGeminiClient)
+    monkeypatch.setattr("sys.argv", ["gemini-runner"])
+
+    from gemini_runner.cli import main
+
+    main()
+
+    captured = capsys.readouterr()
+    assert "Echo: What is Python?" in captured.out
+    assert "Conversation mode active" in captured.out
+
+
+def test_function_calling_read_file(tmp_path):
+    test_file = tmp_path / "data.txt"
+    test_file.write_text("Secret file content via function call.", encoding="utf-8")
+
+    calls = 0
+
+    def mock_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        import json
+
+        body = json.loads(request.read())
+        contents = body["contents"]
+
+        if calls == 1:
+            return httpx.Response(
+                200,
+                json={
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [
+                                    {
+                                        "functionCall": {
+                                            "name": "read_file",
+                                            "args": {"file_path": "data.txt"},
+                                        }
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                },
+            )
+        else:
+            assert any(
+                "Secret file content via function call." in str(c) for c in contents
+            )
+            return httpx.Response(
+                200,
+                json={
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [
+                                    {
+                                        "text": "I read the file and found the secret content."
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                },
+            )
+
+    transport = httpx.MockTransport(mock_handler)
+    with GeminiClient(
+        api_key="fake-key", transport=transport, workspace_root=str(tmp_path)
+    ) as client:
+        res = client.chat("Please read data.txt")
+        assert res == "I read the file and found the secret content."
+        assert calls == 2
+
+
+def test_function_calling_write_file(tmp_path):
+    calls = 0
+
+    def mock_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return httpx.Response(
+                200,
+                json={
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [
+                                    {
+                                        "functionCall": {
+                                            "name": "write_file",
+                                            "args": {
+                                                "file_path": "output.txt",
+                                                "content": "Written by tool!",
+                                            },
+                                        }
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                },
+            )
+        else:
+            return httpx.Response(
+                200,
+                json={
+                    "candidates": [
+                        {"content": {"parts": [{"text": "File written successfully."}]}}
+                    ]
+                },
+            )
+
+    transport = httpx.MockTransport(mock_handler)
+    with GeminiClient(
+        api_key="fake-key", transport=transport, workspace_root=str(tmp_path)
+    ) as client:
+        res = client.chat("Write output.txt")
+        assert res == "File written successfully."
+        assert calls == 2
+        assert (tmp_path / "output.txt").read_text(
+            encoding="utf-8"
+        ) == "Written by tool!"
+
+
+def test_function_calling_edit_file(tmp_path):
+    test_file = tmp_path / "config.txt"
+    test_file.write_text("DEBUG = True\n", encoding="utf-8")
+
+    calls = 0
+
+    def mock_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return httpx.Response(
+                200,
+                json={
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [
+                                    {
+                                        "functionCall": {
+                                            "name": "edit_file",
+                                            "args": {
+                                                "file_path": "config.txt",
+                                                "old_string": "DEBUG = True",
+                                                "new_string": "DEBUG = False",
+                                            },
+                                        }
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                },
+            )
+        else:
+            return httpx.Response(
+                200,
+                json={
+                    "candidates": [
+                        {"content": {"parts": [{"text": "File edited successfully."}]}}
+                    ]
+                },
+            )
+
+    transport = httpx.MockTransport(mock_handler)
+    with GeminiClient(
+        api_key="fake-key", transport=transport, workspace_root=str(tmp_path)
+    ) as client:
+        res = client.chat("Disable debug")
+        assert res == "File edited successfully."
+        assert calls == 2
+        assert "DEBUG = False" in test_file.read_text(encoding="utf-8")
+
+
+def test_function_calling_list_directory(tmp_path):
+    (tmp_path / "file1.txt").write_text("a")
+    (tmp_path / "subdir").mkdir()
+
+    calls = 0
+
+    def mock_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return httpx.Response(
+                200,
+                json={
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [
+                                    {
+                                        "functionCall": {
+                                            "name": "list_directory",
+                                            "args": {"dir_path": "."},
+                                        }
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                },
+            )
+        else:
+            return httpx.Response(
+                200,
+                json={
+                    "candidates": [
+                        {"content": {"parts": [{"text": "Listed directory."}]}}
+                    ]
+                },
+            )
+
+    transport = httpx.MockTransport(mock_handler)
+    with GeminiClient(
+        api_key="fake-key", transport=transport, workspace_root=str(tmp_path)
+    ) as client:
+        res = client.chat("List workspace")
+        assert res == "Listed directory."
+        assert calls == 2
+
+
+def test_function_calling_search_files(tmp_path):
+    (tmp_path / "search_target.py").write_text(
+        "def target_function():\n    pass\n", encoding="utf-8"
+    )
+
+    calls = 0
+
+    def mock_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return httpx.Response(
+                200,
+                json={
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [
+                                    {
+                                        "functionCall": {
+                                            "name": "search_files",
+                                            "args": {"pattern": "target_function"},
+                                        }
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                },
+            )
+        else:
+            return httpx.Response(
+                200,
+                json={
+                    "candidates": [
+                        {"content": {"parts": [{"text": "Found search results."}]}}
+                    ]
+                },
+            )
+
+    transport = httpx.MockTransport(mock_handler)
+    with GeminiClient(
+        api_key="fake-key", transport=transport, workspace_root=str(tmp_path)
+    ) as client:
+        res = client.chat("Search for target_function")
+        assert res == "Found search results."
+        assert calls == 2
+
+
+def test_function_calling_run_shell_command(tmp_path):
+    calls = 0
+
+    def mock_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return httpx.Response(
+                200,
+                json={
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [
+                                    {
+                                        "functionCall": {
+                                            "name": "run_shell_command",
+                                            "args": {"command": "echo 'Hello Shell'"},
+                                        }
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                },
+            )
+        else:
+            return httpx.Response(
+                200,
+                json={
+                    "candidates": [
+                        {"content": {"parts": [{"text": "Command executed."}]}}
+                    ]
+                },
+            )
+
+    transport = httpx.MockTransport(mock_handler)
+    with GeminiClient(
+        api_key="fake-key", transport=transport, workspace_root=str(tmp_path)
+    ) as client:
+        res = client.chat("Run shell echo")
+        assert res == "Command executed."
+        assert calls == 2
+
+
+def test_function_calling_execute_script(tmp_path):
+    script = tmp_path / "hello.py"
+    script.write_text("print('Hello from script')", encoding="utf-8")
+
+    calls = 0
+
+    def mock_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return httpx.Response(
+                200,
+                json={
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [
+                                    {
+                                        "functionCall": {
+                                            "name": "execute_script",
+                                            "args": {"script_path": "hello.py"},
+                                        }
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                },
+            )
+        else:
+            return httpx.Response(
+                200,
+                json={
+                    "candidates": [
+                        {"content": {"parts": [{"text": "Script executed."}]}}
+                    ]
+                },
+            )
+
+    transport = httpx.MockTransport(mock_handler)
+    with GeminiClient(
+        api_key="fake-key", transport=transport, workspace_root=str(tmp_path)
+    ) as client:
+        res = client.chat("Execute hello.py")
+        assert res == "Script executed."
+        assert calls == 2
+
+
+def test_function_calling_apply_patch(tmp_path):
+    patch_target = tmp_path / "app.py"
+    patch_target.write_text("def hello():\n    return 'old'\n", encoding="utf-8")
+
+    patch_content = (
+        "--- app.py\n"
+        "<<<<<<< SEARCH\ndef hello():\n    return 'old'\n=======\ndef hello():\n    return 'new'\n>>>>>>> REPLACE"
+    )
+
+    calls = 0
+
+    def mock_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return httpx.Response(
+                200,
+                json={
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [
+                                    {
+                                        "functionCall": {
+                                            "name": "apply_patch",
+                                            "args": {"patch_content": patch_content},
+                                        }
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                },
+            )
+        else:
+            return httpx.Response(
+                200,
+                json={
+                    "candidates": [
+                        {"content": {"parts": [{"text": "Patch applied."}]}}
+                    ]
+                },
+            )
+
+    transport = httpx.MockTransport(mock_handler)
+    with GeminiClient(
+        api_key="fake-key", transport=transport, workspace_root=str(tmp_path)
+    ) as client:
+        res = client.chat("Apply patch")
+        assert res == "Patch applied."
+        assert calls == 2
+        assert "return 'new'" in patch_target.read_text(encoding="utf-8")
