@@ -63,7 +63,7 @@ To evolve the client into an autonomous agent capable of multi-step execution, t
   5. Repeats until a final text answer is reached.
 
 ### D. Skill Loading & Execution Framework (`gemini_client/skills.py`)
-- **Skill Discovery & Registry:** Scan designated skill directories (e.g., `.agents/`, workspace `skills/`, or user config paths) for `SKILL.md` instruction files and associated resources.
+- **Skill Discovery & Registry:** Scan designated skill directories (e.g., `.agents/`, workspace `skills/`, or user config paths) for `SKILL.md` instruction files following the format defined in [agentskills.io specification](https://raw.githubusercontent.com/agentskills/agentskills/refs/heads/main/docs/client-implementation/adding-skills-support.mdx).
 - **Skill Activation Tool (`activate_skill`):** Provide an `activate_skill` tool function exposed to the model, allowing dynamic discovery and activation of specialized skills by name.
 - **Instruction & Resource Injection:** Dynamically parse `SKILL.md` files upon activation, wrapping instructions in `<activated_skill>` tags and injecting them into the model's system instructions or conversation context.
 - **Skill Script Execution:** Support running skill-specific scripts or helper utilities defined within activated skills securely inside the workspace sandbox.

@@ -3,7 +3,7 @@ import time
 import httpx
 import pytest
 
-from gemini_runner import GeminiClient
+from yairun_cli import GeminiClient
 
 
 def test_missing_api_key(monkeypatch):
@@ -246,10 +246,10 @@ def test_cli_conversation_mode(monkeypatch, capsys):
         def __exit__(self, *args):
             pass
 
-    monkeypatch.setattr("gemini_runner.cli.GeminiClient", MockGeminiClient)
+    monkeypatch.setattr("yairun_cli.cli.GeminiClient", MockGeminiClient)
     monkeypatch.setattr("sys.argv", ["yairun"])
 
-    from gemini_runner.cli import main
+    from yairun_cli.cli import main
 
     main()
 
@@ -654,9 +654,7 @@ def test_function_calling_apply_patch(tmp_path):
             return httpx.Response(
                 200,
                 json={
-                    "candidates": [
-                        {"content": {"parts": [{"text": "Patch applied."}]}}
-                    ]
+                    "candidates": [{"content": {"parts": [{"text": "Patch applied."}]}}]
                 },
             )
 
@@ -668,3 +666,29 @@ def test_function_calling_apply_patch(tmp_path):
         assert res == "Patch applied."
         assert calls == 2
         assert "return 'new'" in patch_target.read_text(encoding="utf-8")
+
+
+def test_cli_log_level_argument(monkeypatch):
+    inputs = iter(["exit"])
+    monkeypatch.setattr("builtins.input", lambda prompt="": next(inputs))
+    monkeypatch.setenv("GEMINI_API_KEY", "fake-key")
+    monkeypatch.setattr("sys.argv", ["yairun", "--log-level", "DEBUG", "Hello"])
+
+    class MockGeminiClient:
+        def __init__(self, *args, **kwargs):
+            self.history = []
+
+        def chat(self, prompt, system_instruction=None, temperature=0.7):
+            return f"Echo: {prompt}"
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+    monkeypatch.setattr("yairun_cli.cli.GeminiClient", MockGeminiClient)
+
+    from yairun_cli.cli import main
+
+    main()

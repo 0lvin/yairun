@@ -15,7 +15,7 @@ pip install -e .[dev]
 ### Python API
 
 ```python
-from gemini_runner import GeminiClient
+from yairun import GeminiClient
 
 # Initialize client (looks for GEMINI_API_KEY or GOOGLE_API_KEY environment variable)
 with GeminiClient(api_key="your-api-key") as client:
@@ -35,9 +35,15 @@ Run queries from the command line:
 yairun "Write a haiku about coding." --temperature 0.5
 ```
 
-### Conversation Mode & Built-in File Reading Tool
+### Conversation Mode, File Reading Tool, & Skills Support
 - **Conversation Mode:** Run `yairun` without a prompt to start an interactive multi-turn conversation session. Type `exit`, `quit`, or `q` to stop.
 - **File Reading Tool (`@filename`):** Mention any file in your prompt (e.g., `yairun "Summarize @README.md"`) to automatically read and include the file content securely with workspace containment validation. The engine announces tool execution (`[Tool: Reading file ...]`).
+- **Skills Support & `/skills` Commands:** `yairun` automatically discovers skills from `SKILL.md` files located in `.agents/` or `skills/` directories, following the format defined in [agentskills.io specification](https://agentskills.io/specification). In conversation mode, use `/skills` slash commands:
+  - `/skills` or `/skills list`: List all available workspace skills and their statuses.
+  - `/skills reload`: Reload all skills from disk.
+  - `/skills info <name>` (or `show <name>`): View details and instructions for a specific skill.
+  - `/skills activate <name>` (or `use <name>` / `<name>`): Activate a skill in the session context.
+  - **Model Skill Activation:** The model can also dynamically invoke the `activate_skill` tool function when specialized capabilities are needed.
 
 ## Testing
 

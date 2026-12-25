@@ -20,4 +20,4 @@ dev = [
 ]
 
 [project.scripts]
-yairun = "yairun.cli:main"
+yairun = "yairun_cli.cli:main"

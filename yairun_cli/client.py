@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 import re
 import sys
@@ -6,6 +7,10 @@ import time
 from typing import Any
 
 import httpx
+
+from .skills import SkillManager
+
+logger = logging.getLogger(__name__)
 
 TOOLS = {
     "functionDeclarations": [
@@ -146,6 +151,20 @@ TOOLS = {
                 "required": ["script_path"],
             },
         },
+        {
+            "name": "activate_skill",
+            "description": "Activate a specialized skill by name to load its instructions and capabilities into the session context.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "description": "The name of the skill to activate (e.g. 'agent', 'skill-name').",
+                    }
+                },
+                "required": ["name"],
+            },
+        },
     ]
 }
 
@@ -203,6 +222,7 @@ class GeminiClient:
         self.max_retries = max_retries
         self.initial_backoff = initial_backoff
         self.workspace_root = os.path.abspath(workspace_root or os.getcwd())
+        self.skill_manager = SkillManager(workspace_root=self.workspace_root)
         self.history: list[dict[str, Any]] = []
 
         # Configure httpx client with optional custom transport (e.g. MockTransport)
@@ -213,17 +233,53 @@ class GeminiClient:
 
     def _build_system_instruction(self, system_instruction: str | None = None) -> str:
         """
-        Builds the system instruction, announcing the built-in tool capabilities
-        to the model.
+        Builds the system instruction, announcing the built-in tool capabilities,
+        available skills, and activated skills to the model.
         """
         tool_announcement = (
             "System Tool Capability: You have access to built-in tools for file system and execution: "
-            "'read_file', 'write_file', 'edit_file', 'list_directory', 'search_files', 'run_shell_command', and 'execute_script'. "
-            "You can call these tool functions on demand as needed to inspect, modify, search, or execute code in the workspace."
+            "'read_file', 'write_file', 'edit_file', 'list_directory', 'search_files', 'run_shell_command', 'execute_script', and 'activate_skill'. "
+            "You can call these tool functions on demand as needed to inspect, modify, search, or execute code in the workspace, or activate specialized skills."
         )
+        parts = [tool_announcement]
+
+        available_skills = self.skill_manager.list_skills()
+        if available_skills:
+            skill_summaries = ", ".join(
+                [f"'{s.name}' ({s.description})" for s in available_skills]
+            )
+            parts.append(
+                f"Available Skills in Workspace: {skill_summaries}. Use activate_skill(name) to activate any skill."
+            )
+
+        activated = self.skill_manager.get_activated_instructions()
+        if activated:
+            parts.append(activated)
+
         if system_instruction:
-            return f"{tool_announcement}\n\n{system_instruction}"
-        return tool_announcement
+            parts.append(system_instruction)
+
+        return "\n\n".join(parts)
+
+    def _execute_activate_skill(self, name: str) -> dict[str, Any]:
+        """
+        Executes the activate_skill tool.
+        """
+        try:
+            print(f"[Tool Execution: activate_skill('{name}')]")
+            skill = self.skill_manager.activate_skill(name)
+            if skill:
+                return {
+                    "success": True,
+                    "activated_skill": skill.name,
+                    "description": skill.description,
+                }
+            else:
+                return {
+                    "error": f"Skill '{name}' not found. Available skills: {list(self.skill_manager.skills.keys())}"
+                }
+        except Exception as e:
+            return {"error": f"Failed to activate skill '{name}': {e}"}
 
     def _execute_read_file(self, file_path: str) -> dict[str, Any]:
         """
@@ -320,9 +376,7 @@ class GeminiClient:
                         if len(parts) == 2:
                             pc = parts[1].strip()
                             if pc and pc != "/dev/null":
-                                current_file = (
-                                    pc.removeprefix("a/").removeprefix("b/")
-                                )
+                                current_file = pc.removeprefix("a/").removeprefix("b/")
                         i += 1
                         continue
                     elif line.startswith("file:"):
@@ -727,7 +781,7 @@ class GeminiClient:
 
             for attempt in range(self.max_retries + 1):
                 try:
-                    print(f"Requested:{json.dumps(payload, indent=2)}")
+                    logger.debug("Requested:\n%s", json.dumps(payload, indent=2))
                     response = self._client.post(url, params=params, json=payload)
 
                     if self._is_rate_limit_error(response):
@@ -739,7 +793,7 @@ class GeminiClient:
 
                     response.raise_for_status()
                     response_data = response.json()
-                    print(f"Responce:{json.dumps(response_data, indent=2)}")
+                    logger.debug("Response:\n%s", json.dumps(response_data, indent=2))
                     break
 
                 except (httpx.HTTPStatusError, httpx.RequestError) as e:
@@ -833,6 +887,10 @@ class GeminiClient:
                     tool_result = self._execute_execute_script(
                         func_args.get("script_path", ""),
                         func_args.get("args", None),
+                    )
+                elif func_name == "activate_skill":
+                    tool_result = self._execute_activate_skill(
+                        func_args.get("name", "")
                     )
                 else:
                     tool_result = {"error": f"Unknown function: {func_name}"}
