@@ -1,0 +1,111 @@
+import httpx
+
+from yairun_cli.agents import AgentManager
+from yairun_cli.client import GeminiClient
+
+
+def test_agent_manager_discovery(tmp_path):
+    # Setup .agents/agents/test-agent.md
+    agent_dir = tmp_path / ".agents" / "agents"
+    agent_dir.mkdir(parents=True)
+    agent_file = agent_dir / "test-agent.md"
+    agent_file.write_text(
+        "---\nname: test-agent\ndescription: A test agent.\n---\n\nAgent instructions.",
+        encoding="utf-8",
+    )
+
+    manager = AgentManager(workspace_root=str(tmp_path))
+    agents = manager.list_agents()
+    assert len(agents) == 1
+    assert agents[0].name == "test-agent"
+    assert "A test agent" in agents[0].description
+    assert agents[0].path == ".agents/agents/test-agent.md"
+
+    # Test get_agent and activate_agent
+    agent = manager.get_agent("test-agent")
+    assert agent is not None
+
+    activated = manager.activate_agent("test-agent")
+    assert activated is not None
+    assert "test-agent" in manager.active_agents
+
+    instructions = manager.get_activated_instructions()
+    assert '<activated_agent name="test-agent">' in instructions
+    assert "Agent instructions." in instructions
+
+
+def test_agent_manager_name_variants(tmp_path):
+    agent_dir = tmp_path / ".agents" / "agents"
+    agent_dir.mkdir(parents=True)
+    (agent_dir / "complex-agent-name.md").write_text(
+        "---\nname: complex agent name\ndescription: Multi-word name.\n---\nBody",
+        encoding="utf-8",
+    )
+
+    manager = AgentManager(workspace_root=str(tmp_path))
+
+    # Test variant lookups
+    assert manager.get_agent("complex agent name") is not None
+    assert manager.get_agent("complex-agent-name") is not None
+    assert manager.get_agent("complex agent name").name == "complex agent name"
+
+
+def test_gemini_client_agent_integration(tmp_path):
+    agent_dir = tmp_path / ".agents" / "agents"
+    agent_dir.mkdir(parents=True)
+    (agent_dir / "expert-agent.md").write_text(
+        "Expert agent instructions.", encoding="utf-8"
+    )
+
+    calls = 0
+
+    def mock_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return httpx.Response(
+                200,
+                json={
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [
+                                    {
+                                        "functionCall": {
+                                            "name": "activate_agent",
+                                            "args": {"name": "expert-agent"},
+                                        }
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                },
+            )
+        else:
+            return httpx.Response(
+                200,
+                json={
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [{"text": "Agent activated successfully."}]
+                            }
+                        }
+                    ]
+                },
+            )
+
+    transport = httpx.MockTransport(mock_handler)
+    with GeminiClient(
+        api_key="fake-key", transport=transport, workspace_root=str(tmp_path)
+    ) as client:
+        res = client.chat("Activate expert-agent")
+        assert res == "Agent activated successfully."
+        assert calls == 2
+        assert "expert-agent" in client.agent_manager.active_agents
+
+        # Verify instructions in system prompt
+        instr = client._build_system_instruction()
+        assert "expert-agent" in instr
+        assert "Expert agent instructions." in instr

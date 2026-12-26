@@ -144,6 +144,69 @@ def main():
                             )
                         continue
 
+                if stripped.lower().startswith("/agents"):
+                    tokens = stripped.split()
+                    if len(tokens) == 1 or tokens[1].lower() in ("list",):
+                        agents = client.agent_manager.list_agents()
+                        print(f"\n{CYAN}Available Agents ({len(agents)}):{RESET}")
+                        if not agents:
+                            print("  (No agents found in .agents/agents/ or agents/)")
+                        for a in agents:
+                            is_active = a.name in client.agent_manager.active_agents
+                            status = " [ACTIVE]" if is_active else ""
+                            print(
+                                f"  - {BLUE}{a.name}{RESET}{status}: {a.description} ({a.path})"
+                            )
+                        continue
+                    elif tokens[1].lower() == "reload":
+                        reloaded = client.agent_manager.reload()
+                        print(
+                            f"\n{CYAN}Reloaded {len(reloaded)} agents successfully:{RESET}"
+                        )
+                        for name in reloaded:
+                            print(f"  - {BLUE}{name}{RESET}")
+                        continue
+                    elif tokens[1].lower() in ("info", "show"):
+                        if len(tokens) < 3:
+                            print("Usage: /agents info <name>")
+                            continue
+                        a_name = tokens[2]
+                        agent = client.agent_manager.get_agent(a_name)
+                        if agent:
+                            print(f"\n{CYAN}Agent: {agent.name}{RESET}")
+                            print(f"Path: {agent.path}")
+                            print(f"Description: {agent.description}")
+                            print(f"Content:\n{agent.content}")
+                        else:
+                            print(
+                                f"Error: Agent '{a_name}' not found.", file=sys.stderr
+                            )
+                        continue
+                    elif tokens[1].lower() in ("activate", "use"):
+                        if len(tokens) < 3:
+                            print("Usage: /agents activate <name>")
+                            continue
+                        a_name = tokens[2]
+                        agent = client.agent_manager.activate_agent(a_name)
+                        if agent:
+                            print(f"\n{CYAN}Activated agent: {agent.name}{RESET}")
+                        else:
+                            print(
+                                f"Error: Agent '{a_name}' not found.", file=sys.stderr
+                            )
+                        continue
+                    else:
+                        a_name = tokens[1]
+                        agent = client.agent_manager.activate_agent(a_name)
+                        if agent:
+                            print(f"\n{CYAN}Activated agent: {agent.name}{RESET}")
+                        else:
+                            print(
+                                f"Error: Agent '{a_name}' not found. (Try '/agents list')",
+                                file=sys.stderr,
+                            )
+                        continue
+
                 response = client.chat(
                     prompt=stripped,
                     system_instruction=args.system_instruction,

@@ -54,7 +54,7 @@ To evolve the client into an autonomous agent capable of multi-step execution, t
 ### B. Multi-Turn Conversation History & State (`gemini_client/client.py` enhancement)
 - **Chat Session Management:** Add `ChatSession` class maintaining message history (`contents` array of alternating user/model turns) across multiple interaction rounds.
 
-### C. Agent Loop Orchestration (`gemini_client/agent.py`)
+### C. Agent Loop Orchestration (`yairun_cli/client.py`) (Implemented)
 - **ReAct / Plan-Act-Observe Loop:** Implement an agent runner that:
   1. Sends prompt + available tools to Gemini.
   2. Receives model response (text or function call requests).
@@ -68,9 +68,9 @@ To evolve the client into an autonomous agent capable of multi-step execution, t
 - **Instruction & Resource Injection:** Dynamically parse `SKILL.md` files upon activation, wrapping instructions in `<activated_skill>` tags and injecting them into the model's system instructions or conversation context.
 - **Skill Script Execution:** Support running skill-specific scripts or helper utilities defined within activated skills securely inside the workspace sandbox.
 
-### E. Sub-Agent Delegation & Orchestration (`gemini_client/subagents.py`)
-- **Specialized Expert Sub-Agents:** Define modular sub-agents (e.g., codebase investigator, generalist, test runner) with targeted capabilities.
-- **Delegation Protocol:** Enable the orchestrator agent to delegate focused sub-tasks or complex investigations to sub-agents, consolidating execution histories and returning structured reports.
+### E. Sub-Agent Delegation & Orchestration (`yairun_cli/agents.py`) (Implemented)
+- **Specialized Expert Sub-Agents:** Define modular sub-agents (e.g., codebase investigator, generalist, test runner) with targeted capabilities following the [dotagentsprotocol.com](https://dotagentsprotocol.com) specification.
+- **Delegation Protocol:** Enable the orchestrator agent to delegate focused sub-tasks or complex investigations to sub-agents, consolidating execution histories and returning structured reports via `activate_agent`.
 
 ### F. AIML (ALICE) Integration (`gemini_client/aiml.py` & `.agents/aiml/*.aiml`)
 - **AIML Parser / Engine:** Integrate an AIML (Artificial Intelligence Markup Language / ALICE) parser or interpreter engine to load and process AIML bot files located in `.agents/aiml/*.aiml`.

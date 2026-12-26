@@ -8,6 +8,7 @@ from typing import Any
 
 import httpx
 
+from .agents import AgentManager
 from .skills import SkillManager
 
 logger = logging.getLogger(__name__)
@@ -165,6 +166,20 @@ TOOLS = {
                 "required": ["name"],
             },
         },
+        {
+            "name": "activate_agent",
+            "description": "Activate a specialized sub-agent by name to load its role instructions and capabilities into the session context.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "description": "The name of the agent to activate (e.g. 'codebase-investigator').",
+                    }
+                },
+                "required": ["name"],
+            },
+        },
     ]
 }
 
@@ -223,6 +238,7 @@ class GeminiClient:
         self.initial_backoff = initial_backoff
         self.workspace_root = os.path.abspath(workspace_root or os.getcwd())
         self.skill_manager = SkillManager(workspace_root=self.workspace_root)
+        self.agent_manager = AgentManager(workspace_root=self.workspace_root)
         self.history: list[dict[str, Any]] = []
 
         # Configure httpx client with optional custom transport (e.g. MockTransport)
@@ -234,12 +250,12 @@ class GeminiClient:
     def _build_system_instruction(self, system_instruction: str | None = None) -> str:
         """
         Builds the system instruction, announcing the built-in tool capabilities,
-        available skills, and activated skills to the model.
+        available skills, available agents, and activated components to the model.
         """
         tool_announcement = (
             "System Tool Capability: You have access to built-in tools for file system and execution: "
-            "'read_file', 'write_file', 'edit_file', 'list_directory', 'search_files', 'run_shell_command', 'execute_script', and 'activate_skill'. "
-            "You can call these tool functions on demand as needed to inspect, modify, search, or execute code in the workspace, or activate specialized skills."
+            "'read_file', 'write_file', 'edit_file', 'apply_patch', 'list_directory', 'search_files', 'run_shell_command', 'execute_script', 'activate_skill', and 'activate_agent'. "
+            "You can call these tool functions on demand as needed to inspect, modify, search, or execute code in the workspace, activate specialized skills, or invoke sub-agents."
         )
         parts = [tool_announcement]
 
@@ -252,9 +268,22 @@ class GeminiClient:
                 f"Available Skills in Workspace: {skill_summaries}. Use activate_skill(name) to activate any skill."
             )
 
-        activated = self.skill_manager.get_activated_instructions()
-        if activated:
-            parts.append(activated)
+        available_agents = self.agent_manager.list_agents()
+        if available_agents:
+            agent_summaries = ", ".join(
+                [f"'{a.name}' ({a.description})" for a in available_agents]
+            )
+            parts.append(
+                f"Available Sub-Agents in Workspace: {agent_summaries}. Use activate_agent(name) to delegate tasks to a specialized agent."
+            )
+
+        activated_skills = self.skill_manager.get_activated_instructions()
+        if activated_skills:
+            parts.append(activated_skills)
+
+        activated_agents = self.agent_manager.get_activated_instructions()
+        if activated_agents:
+            parts.append(activated_agents)
 
         if system_instruction:
             parts.append(system_instruction)
@@ -280,6 +309,26 @@ class GeminiClient:
                 }
         except Exception as e:
             return {"error": f"Failed to activate skill '{name}': {e}"}
+
+    def _execute_activate_agent(self, name: str) -> dict[str, Any]:
+        """
+        Executes the activate_agent tool.
+        """
+        try:
+            print(f"[Tool Execution: activate_agent('{name}')]")
+            agent = self.agent_manager.activate_agent(name)
+            if agent:
+                return {
+                    "success": True,
+                    "activated_agent": agent.name,
+                    "description": agent.description,
+                }
+            else:
+                return {
+                    "error": f"Agent '{name}' not found. Available agents: {list(self.agent_manager.agents.keys())}"
+                }
+        except Exception as e:
+            return {"error": f"Failed to activate agent '{name}': {e}"}
 
     def _execute_read_file(self, file_path: str) -> dict[str, Any]:
         """
@@ -371,7 +420,7 @@ class GeminiClient:
 
                 while i < len(lines):
                     line = lines[i]
-                    if line.startswith("--- ") or line.startswith("+++ "):
+                    if line.startswith(("--- ", "+++ ")):
                         parts = line.split(maxsplit=1)
                         if len(parts) == 2:
                             pc = parts[1].strip()
@@ -784,12 +833,14 @@ class GeminiClient:
                     logger.debug("Requested:\n%s", json.dumps(payload, indent=2))
                     response = self._client.post(url, params=params, json=payload)
 
-                    if self._is_rate_limit_error(response):
-                        if attempt < self.max_retries:
-                            delay = self._get_retry_delay(response, backoff)
-                            time.sleep(delay)
-                            backoff *= 2
-                            continue
+                    if (
+                        self._is_rate_limit_error(response)
+                        and attempt < self.max_retries
+                    ):
+                        delay = self._get_retry_delay(response, backoff)
+                        time.sleep(delay)
+                        backoff *= 2
+                        continue
 
                     response.raise_for_status()
                     response_data = response.json()
@@ -890,6 +941,10 @@ class GeminiClient:
                     )
                 elif func_name == "activate_skill":
                     tool_result = self._execute_activate_skill(
+                        func_args.get("name", "")
+                    )
+                elif func_name == "activate_agent":
+                    tool_result = self._execute_activate_agent(
                         func_args.get("name", "")
                     )
                 else:
