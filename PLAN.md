@@ -72,7 +72,27 @@ To evolve the client into an autonomous agent capable of multi-step execution, t
 - **Specialized Expert Sub-Agents:** Define modular sub-agents (e.g., codebase investigator, generalist, test runner) with targeted capabilities following the [dotagentsprotocol.com](https://dotagentsprotocol.com) specification.
 - **Delegation Protocol:** Enable the orchestrator agent to delegate focused sub-tasks or complex investigations to sub-agents, consolidating execution histories and returning structured reports via `activate_agent`.
 
-### F. AIML (ALICE) Integration (`gemini_client/aiml.py` & `.agents/aiml/*.aiml`)
+### F. Tasks (`yairun_cli/tasks.py`)
+- **Task Runner / Workflow Automation (`/tasks`):** Support definition, discovery, and execution of structured multi-step tasks or workflows (e.g., build, test, lint, deploy pipelines) within the workspace.
+
+### G. Lifecycle & Event Hooks (`yairun_cli/hooks.py`)
+- **Lifecycle & Event Hooks (`/hooks`):** Implement hook mechanisms (pre-tool, post-tool, pre-agent, post-agent, session start/end) allowing custom Python scripts or actions to intercept, validate, or modify agent executions and tool calls.
+
+### H. AIML (ALICE) Integration (`gemini_client/aiml.py` & `.agents/aiml/*.aiml`)
 - **AIML Parser / Engine:** Integrate an AIML (Artificial Intelligence Markup Language / ALICE) parser or interpreter engine to load and process AIML bot files located in `.agents/aiml/*.aiml`.
 - **Hybrid Conversation & Fallback:** Integrate AIML pattern matching alongside Gemini LLM generation, allowing deterministic AIML responses for patterned intents or fallback handling.
 - **AIML Tool / Skill:** Expose AIML bot querying as a tool or skill to the Gemini agent or CLI interface.
+
+### I. Advanced Unified AI CLI Capabilities
+- **Model Provider Agnosticism & Multi-Backend Routing (`yairun_cli/providers.py`):** Abstract LLM backends to support interchangeable providers (OpenAI, Anthropic Claude, Groq, Mistral, Ollama / Local LLMs) alongside Gemini.
+- **Retrieval-Augmented Generation (RAG) & Vector Search (`yairun_cli/rag.py`):** Local vector database indexing and semantic search tools (`search_codebase` / `vector_query`) for repository code and documentation exploration.
+
+### J. Model Context Protocol (MCP) Client & Server Support (`yairun_cli/mcp.py`)
+- **Model Context Protocol (MCP) Client & Server Support (`yairun_cli/mcp.py`):** Integrate MCP support to dynamically connect with external MCP servers (databases, GitHub, Slack) for standardized tool discovery.
+- **Session Persistence, Export & Checkpointing (`yairun_cli/sessions.py`):** Save, load, resume, and export interactive conversation histories and session transcripts (`--resume`).
+- **Interactive UI / TUI & Streaming (`yairun_cli/tui.py`):** Real-time token streaming (`streamGenerateContent`), Rich terminal syntax highlighting, and spinners during tool execution.
+- **Interactive Prompt Input & Cursor Movement (`yairun_cli/cli.py`):** Support for advanced prompt input with cursor movement, line editing, and history navigation.
+- **Shell Command Output TTY Display (`yairun_cli/client.py`):** Real-time execution of shell commands (`run_shell_command`) displaying the current output line updated dynamically using carriage return (`\r` and `\033[K`).
+- **Configuration Management & Profiles (`yairun_cli/config.py`):** Global and project-level configuration (`~/.yairun/config.yaml`, `.yairun.yaml`) for default models, profiles, and settings.
+- **Security, Sandboxing & Permission Prompts (`yairun_cli/security.py`):** Interactive confirmation prompts (`[y/N]`) for high-impact tools and strict path boundary enforcement.
+- **Plugin Ecosystem & Extension Manager (`yairun_cli/plugins.py`):** Dynamic loading and installation of community plugins and custom tool packages.
