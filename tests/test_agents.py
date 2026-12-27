@@ -109,3 +109,27 @@ def test_gemini_client_agent_integration(tmp_path):
         instr = client._build_system_instruction()
         assert "expert-agent" in instr
         assert "Expert agent instructions." in instr
+
+
+def test_global_agent_instructions_loading(tmp_path):
+    agents_dir = tmp_path / ".agents"
+    agents_dir.mkdir(parents=True)
+    agent_md = agents_dir / "AGENTS.md"
+    agent_md.write_text(
+        "Global agent guidelines and project standards.", encoding="utf-8"
+    )
+
+    manager = AgentManager(workspace_root=str(tmp_path))
+    global_instr = manager.get_global_agent_instructions()
+    assert "Global agent guidelines and project standards." in global_instr
+
+    transport = httpx.MockTransport(
+        lambda req: httpx.Response(
+            200, json={"candidates": [{"content": {"parts": [{"text": "OK"}]}}]}
+        )
+    )
+    with GeminiClient(
+        api_key="fake-key", transport=transport, workspace_root=str(tmp_path)
+    ) as client:
+        sys_instr = client._build_system_instruction()
+        assert "Global agent guidelines and project standards." in sys_instr

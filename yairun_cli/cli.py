@@ -225,6 +225,23 @@ def main():
                             )
                         continue
 
+                if stripped.lower() in ("/compress", "/compact"):
+                    try:
+                        print(f"\n{CYAN}[Compressing conversation history...]{RESET}")
+                        summary = client.compress_history(temperature=args.temperature)
+                        print(
+                            f"\n{CYAN}Conversation history compressed successfully.{RESET}"
+                        )
+                        print(f"\n{BLUE}Summary:\n{summary}{RESET}")
+                    except Exception as e:
+                        print(f"Error compressing history: {e}", file=sys.stderr)
+                    continue
+
+                if stripped.lower() in ("/clear", "/reset"):
+                    client.clear_history()
+                    print(f"\n{CYAN}[Conversation history cleared.]{RESET}")
+                    continue
+
                 response = client.chat(
                     prompt=stripped,
                     system_instruction=args.system_instruction,

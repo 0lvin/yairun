@@ -145,3 +145,24 @@ class AgentManager:
                 f'<activated_agent name="{agent.name}">\n{agent.content}\n</activated_agent>'
             )
         return "\n\n".join(blocks)
+
+    def get_global_agent_instructions(self) -> str:
+        """
+        Discovers and loads global agent instructions from .agents/AGENTS.md
+        or AGENTS.md in the workspace.
+        """
+        candidate_paths = [
+            os.path.join(self.workspace_root, ".agents", "AGENTS.md"),
+            os.path.join(self.workspace_root, "AGENTS.md"),
+        ]
+        instructions = []
+        for path in candidate_paths:
+            if os.path.isfile(path):
+                try:
+                    with open(path, "r", encoding="utf-8") as f:
+                        content = f.read().strip()
+                        if content:
+                            instructions.append(content)
+                except Exception:
+                    pass
+        return "\n\n".join(instructions)

@@ -895,3 +895,174 @@ def test_cli_thinking_level_camel_case_argument(monkeypatch):
     main()
 
     assert captured_init_kwargs.get("thinking_level") == "LOW"
+
+
+def test_compress_history_empty():
+    transport = httpx.MockTransport(lambda r: httpx.Response(200, json={}))
+    with GeminiClient(api_key="fake-key", transport=transport) as client:
+        res = client.compress_history()
+        assert res == "No conversation history to compress."
+        assert client.history == []
+
+
+def test_compress_history_success():
+    def mock_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [{"text": "Summary of previous conversation."}]
+                        }
+                    }
+                ]
+            },
+        )
+
+    transport = httpx.MockTransport(mock_handler)
+    with GeminiClient(api_key="fake-key", transport=transport) as client:
+        client.history = [
+            {"role": "user", "parts": [{"text": "Hello"}]},
+            {"role": "model", "parts": [{"text": "Hi there!"}]},
+        ]
+        summary = client.compress_history()
+        assert summary == "Summary of previous conversation."
+        assert len(client.history) == 2
+        assert (
+            "[Previous conversation summary]" in client.history[0]["parts"][0]["text"]
+        )
+        assert (
+            "Summary of previous conversation." in client.history[0]["parts"][0]["text"]
+        )
+        assert client.history[1]["role"] == "model"
+
+
+def test_cli_compress_command(monkeypatch):
+    inputs = iter(["/compress", "exit"])
+    monkeypatch.setattr("builtins.input", lambda prompt="": next(inputs))
+    monkeypatch.setenv("GEMINI_API_KEY", "fake-key")
+
+    compressed_called = False
+
+    class MockGeminiClient:
+        def __init__(self, *args, **kwargs):
+            self.history = [{"role": "user", "parts": [{"text": "test"}]}]
+
+        def compress_history(self, temperature=0.7):
+            nonlocal compressed_called
+            compressed_called = True
+            return "Mock summary."
+
+        def chat(self, prompt, system_instruction=None, temperature=0.7):
+            return f"Echo: {prompt}"
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+    monkeypatch.setattr("yairun_cli.cli.GeminiClient", MockGeminiClient)
+    monkeypatch.setattr("sys.argv", ["yairun"])
+
+    from yairun_cli.cli import main
+
+    main()
+
+    assert compressed_called
+
+
+def test_clear_history():
+    transport = httpx.MockTransport(lambda r: httpx.Response(200, json={}))
+    with GeminiClient(api_key="fake-key", transport=transport) as client:
+        client.history = [{"role": "user", "parts": [{"text": "hello"}]}]
+        client.clear_history()
+        assert client.history == []
+
+
+def test_cli_clear_command(monkeypatch):
+    inputs = iter(["/clear", "exit"])
+    monkeypatch.setattr("builtins.input", lambda prompt="": next(inputs))
+    monkeypatch.setenv("GEMINI_API_KEY", "fake-key")
+
+    cleared_called = False
+
+    class MockGeminiClient:
+        def __init__(self, *args, **kwargs):
+            self.history = [{"role": "user", "parts": [{"text": "test"}]}]
+
+        def clear_history(self):
+            nonlocal cleared_called
+            cleared_called = True
+            self.history.clear()
+
+        def chat(self, prompt, system_instruction=None, temperature=0.7):
+            return f"Echo: {prompt}"
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+    monkeypatch.setattr("yairun_cli.cli.GeminiClient", MockGeminiClient)
+    monkeypatch.setattr("sys.argv", ["yairun"])
+
+    from yairun_cli.cli import main
+
+    main()
+
+    assert cleared_called
+
+
+def test_read_file_with_ranges(tmp_path):
+    test_file = tmp_path / "multiline.txt"
+    test_file.write_text("Line 1\nLine 2\nLine 3\nLine 4\nLine 5\n", encoding="utf-8")
+
+    transport = httpx.MockTransport(lambda r: httpx.Response(200, json={}))
+    with GeminiClient(
+        api_key="fake-key", transport=transport, workspace_root=str(tmp_path)
+    ) as client:
+        res = client._execute_read_file("multiline.txt", start_line=2, end_line=4)
+        assert res["content"] == "Line 2\nLine 3\nLine 4\n"
+
+
+def test_edit_file_with_ranges(tmp_path):
+    test_file = tmp_path / "multiline.txt"
+    test_file.write_text("TODO\nLine 2\nTODO\nLine 4\n", encoding="utf-8")
+
+    transport = httpx.MockTransport(lambda r: httpx.Response(200, json={}))
+    with GeminiClient(
+        api_key="fake-key", transport=transport, workspace_root=str(tmp_path)
+    ) as client:
+        # Edit only within lines 3 to 4 (where second TODO is located)
+        res = client._execute_edit_file(
+            "multiline.txt",
+            old_string="TODO",
+            new_string="DONE",
+            start_line=3,
+            end_line=4,
+        )
+        assert res["success"] is True
+        content = test_file.read_text(encoding="utf-8")
+        # First TODO on line 1 should remain unchanged, second TODO on line 3 should become DONE
+        assert content == "TODO\nLine 2\nDONE\nLine 4\n"
+
+
+def test_file_mention_with_range_resolution(tmp_path):
+    test_file = tmp_path / "multiline.txt"
+    test_file.write_text("Line 1\nLine 2\nLine 3\nLine 4\nLine 5\n", encoding="utf-8")
+
+    transport = httpx.MockTransport(lambda r: httpx.Response(200, json={}))
+    with GeminiClient(
+        api_key="fake-key", transport=transport, workspace_root=str(tmp_path)
+    ) as client:
+        enriched, referenced = client._resolve_and_read_mentions(
+            "Check @multiline.txt:2-3 please"
+        )
+        assert "multiline.txt" in referenced
+        assert "--- BEGIN FILE: multiline.txt (lines 2-3) ---" in enriched
+        assert "Line 2\nLine 3\n" in enriched
+        assert "Line 1" not in enriched
+        assert "Line 4" not in enriched

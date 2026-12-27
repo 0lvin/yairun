@@ -112,3 +112,8 @@ To evolve the client into an autonomous agent capable of multi-step execution, t
 - **Configuration Management & Profiles (`yairun_cli/config.py`):** Global and project-level configuration (`~/.yairun/config.yaml`, `.yairun.yaml`) for default models, profiles, and settings.
 - **Security, Sandboxing & Permission Prompts (`yairun_cli/security.py`):** Interactive confirmation prompts (`[y/N]`) for high-impact tools and strict path boundary enforcement.
 - **Plugin Ecosystem & Extension Manager (`yairun_cli/plugins.py`):** Dynamic loading and installation of community plugins and custom tool packages.
+
+### Other usability improvemets:
+- auto compact conversation to save space and tockens
+- syntax tree withput comments compare,
+- remove external libs usage.

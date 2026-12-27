@@ -9,6 +9,7 @@ from typing import Any
 import httpx
 
 from .agents import AgentManager
+from .aiml import AIMLManager
 from .skills import SkillManager
 
 logger = logging.getLogger(__name__)
@@ -17,7 +18,7 @@ TOOLS = {
     "functionDeclarations": [
         {
             "name": "edit_file",
-            "description": "Replace text within a file in the workspace.",
+            "description": "Replace text within a file in the workspace (optionally restricted to start_line and end_line).",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -36,6 +37,14 @@ TOOLS = {
                     "allow_multiple": {
                         "type": "boolean",
                         "description": "If true, replace all occurrences of old_string. If false, fails if not exactly one occurrence is found.",
+                    },
+                    "start_line": {
+                        "type": "integer",
+                        "description": "Optional 1-based line number to start editing within.",
+                    },
+                    "end_line": {
+                        "type": "integer",
+                        "description": "Optional 1-based line number to end editing within (inclusive).",
                     },
                 },
                 "required": ["file_path", "old_string", "new_string"],
@@ -57,14 +66,22 @@ TOOLS = {
         },
         {
             "name": "read_file",
-            "description": "Read the contents of a file in the workspace on demand.",
+            "description": "Read the contents of a file in the workspace on demand (optionally with start_line and end_line).",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "file_path": {
                         "type": "string",
                         "description": "Path to the file to read relative to workspace root.",
-                    }
+                    },
+                    "start_line": {
+                        "type": "integer",
+                        "description": "Optional 1-based line number to start reading from.",
+                    },
+                    "end_line": {
+                        "type": "integer",
+                        "description": "Optional 1-based line number to end reading at (inclusive).",
+                    },
                 },
                 "required": ["file_path"],
             },
@@ -248,6 +265,7 @@ class GeminiClient:
         )
         self.skill_manager = SkillManager(workspace_root=self.workspace_root)
         self.agent_manager = AgentManager(workspace_root=self.workspace_root)
+        self.aiml_manager = AIMLManager(workspace_root=self.workspace_root)
         self.history: list[dict[str, Any]] = []
 
         # Configure httpx client with optional custom transport (e.g. MockTransport)
@@ -267,6 +285,10 @@ class GeminiClient:
             "You can call these tool functions on demand as needed to inspect, modify, search, or execute code in the workspace, activate specialized skills, or invoke sub-agents."
         )
         parts = [tool_announcement]
+
+        global_agent_instructions = self.agent_manager.get_global_agent_instructions()
+        if global_agent_instructions:
+            parts.append(global_agent_instructions)
 
         available_skills = self.skill_manager.list_skills()
         if available_skills:
@@ -339,23 +361,44 @@ class GeminiClient:
         except Exception as e:
             return {"error": f"Failed to activate agent '{name}': {e}"}
 
-    def _execute_read_file(self, file_path: str) -> dict[str, Any]:
+    def _execute_read_file(
+        self,
+        file_path: str,
+        start_line: int | None = None,
+        end_line: int | None = None,
+    ) -> dict[str, Any]:
         """
-        Executes the read_file tool securely within the workspace root.
+        Executes the read_file tool securely within the workspace root,
+        supporting optional start_line and end_line ranges.
         """
         abs_path = os.path.normpath(os.path.join(self.workspace_root, file_path))
         if not abs_path.startswith(self.workspace_root):
             return {
-                "error": f"Security error: File mention '{file_path}' resolves outside workspace root."
+                "error": f"Security error: File path '{file_path}' resolves outside workspace root."
             }
 
         if not os.path.exists(abs_path) or not os.path.isfile(abs_path):
             return {"error": f"File not found: {file_path}"}
 
         try:
-            print(f"[Tool Execution: read_file('{file_path}')]")
+            print(
+                f"[Tool Execution: read_file('{file_path}'{f', start_line={start_line}' if start_line is not None else ''}{f', end_line={end_line}' if end_line is not None else ''})]"
+            )
             with open(abs_path, "r", encoding="utf-8") as f:
-                content = f.read()
+                lines = f.readlines()
+
+            if start_line is not None or end_line is not None:
+                start_idx = max(0, int(start_line) - 1) if start_line is not None else 0
+                end_idx = (
+                    min(len(lines), int(end_line))
+                    if end_line is not None
+                    else len(lines)
+                )
+                selected_lines = lines[start_idx:end_idx]
+                content = "".join(selected_lines)
+            else:
+                content = "".join(lines)
+
             return {"content": content}
         except Exception as e:
             return {"error": f"Failed to read file '{file_path}': {e}"}
@@ -384,9 +427,12 @@ class GeminiClient:
         old_string: str,
         new_string: str,
         allow_multiple: bool = False,
+        start_line: int | None = None,
+        end_line: int | None = None,
     ) -> dict[str, Any]:
         """
-        Executes the edit_file tool securely within the workspace root.
+        Executes the edit_file tool securely within the workspace root,
+        optionally restricted to a line range (start_line, end_line).
         """
         abs_path = os.path.normpath(os.path.join(self.workspace_root, file_path))
         if not abs_path.startswith(self.workspace_root):
@@ -396,22 +442,54 @@ class GeminiClient:
         if not os.path.exists(abs_path) or not os.path.isfile(abs_path):
             return {"error": f"File not found: {file_path}"}
         try:
-            print(f"[Tool Execution: edit_file('{file_path}')]")
+            print(
+                f"[Tool Execution: edit_file('{file_path}'{f', start_line={start_line}' if start_line is not None else ''}{f', end_line={end_line}' if end_line is not None else ''})]"
+            )
             with open(abs_path, "r", encoding="utf-8") as f:
-                content = f.read()
+                lines = f.readlines()
 
-            count = content.count(old_string)
-            if count == 0:
-                return {"error": f"old_string not found in file '{file_path}'."}
-            if not allow_multiple and count > 1:
-                return {
-                    "error": f"old_string occurs {count} times in file '{file_path}' (ambiguous). Set allow_multiple=True to replace all."
-                }
+            if start_line is not None or end_line is not None:
+                start_idx = max(0, int(start_line) - 1) if start_line is not None else 0
+                end_idx = (
+                    min(len(lines), int(end_line))
+                    if end_line is not None
+                    else len(lines)
+                )
 
-            new_content = content.replace(old_string, new_string)
+                target_content = "".join(lines[start_idx:end_idx])
+                count = target_content.count(old_string)
+                if count == 0:
+                    return {
+                        "error": f"old_string not found in specified line range ({start_line}-{end_line}) of file '{file_path}'."
+                    }
+                if not allow_multiple and count > 1:
+                    return {
+                        "error": f"old_string occurs {count} times in specified line range of file '{file_path}' (ambiguous). Set allow_multiple=True to replace all."
+                    }
+                new_target_content = target_content.replace(old_string, new_string)
+                new_target_lines = new_target_content.splitlines(keepends=True)
+                lines[start_idx:end_idx] = new_target_lines
+                new_content = "".join(lines)
+                replacements = count
+            else:
+                full_content = "".join(lines)
+                count = full_content.count(old_string)
+                if count == 0:
+                    return {"error": f"old_string not found in file '{file_path}'."}
+                if not allow_multiple and count > 1:
+                    return {
+                        "error": f"old_string occurs {count} times in file '{file_path}' (ambiguous). Set allow_multiple=True to replace all."
+                    }
+                new_content = full_content.replace(old_string, new_string)
+                replacements = count
+
             with open(abs_path, "w", encoding="utf-8") as f:
                 f.write(new_content)
-            return {"success": True, "file_path": file_path, "replacements": count}
+            return {
+                "success": True,
+                "file_path": file_path,
+                "replacements": replacements,
+            }
         except Exception as e:
             return {"error": f"Failed to edit file '{file_path}': {e}"}
 
@@ -709,8 +787,9 @@ class GeminiClient:
 
     def _resolve_and_read_mentions(self, prompt: str) -> tuple[str, list[str]]:
         """
-        Scans the user prompt for '@filename' patterns, reads the file contents securely
-        within the workspace root, and prepends them as structured context blocks.
+        Scans the user prompt for '@filename' or '@filename:start-end' patterns,
+        reads the file contents (or specified line ranges) securely within the workspace root,
+        and prepends them as structured context blocks.
 
         Args:
             prompt: The raw user prompt containing zero or more @file references.
@@ -723,14 +802,17 @@ class GeminiClient:
             FileNotFoundError: If a referenced file does not exist.
             RuntimeError: If reading the file fails.
         """
-        # Regex pattern matching @path/to/file (alphanumeric, underscores, hyphens, dots, slashes)
-        pattern = r"@([a-zA-Z0-9_\-\./]+)"
+        # Regex pattern matching @path/to/file optionally followed by :start-end, :start-, or :start
+        pattern = r"@([a-zA-Z0-9_\-\./]+)(?::([0-9]+)(?:-([0-9]*)?)?)?"
 
         file_contents = []
         referenced_files = set()
 
         def replace_mention(match: re.Match) -> str:
             file_path = match.group(1)
+            start_str = match.group(2)
+            end_str = match.group(3)
+
             referenced_files.add(file_path)
 
             # Resolve absolute path and enforce workspace containment security check
@@ -744,14 +826,40 @@ class GeminiClient:
                 raise FileNotFoundError(f"Mentioned file not found: {file_path}")
 
             try:
-                print(f"[Tool: Reading file '{file_path}']")
                 with open(abs_path, "r", encoding="utf-8") as f:
-                    content = f.read()
+                    lines = f.readlines()
+
+                start_line = int(start_str) if start_str is not None else None
+                end_line = None
+
+                if start_str is not None:
+                    if end_str == "":  # e.g. file.txt:10-
+                        end_line = None
+                    elif end_str is not None:  # e.g. file.txt:10-20
+                        end_line = int(end_str)
+                    else:  # e.g. file.txt:10 (single line)
+                        end_line = start_line
+
+                if start_line is not None or end_line is not None:
+                    start_idx = max(0, start_line - 1) if start_line is not None else 0
+                    end_idx = (
+                        min(len(lines), end_line)
+                        if end_line is not None
+                        else len(lines)
+                    )
+                    selected_lines = lines[start_idx:end_idx]
+                    content = "".join(selected_lines)
+                    range_desc = f" (lines {start_line}-{end_line if end_line is not None else len(lines)})"
+                else:
+                    content = "".join(lines)
+                    range_desc = ""
+
+                print(f"[Tool: Reading file '{file_path}'{range_desc}]")
                 # Wrap file contents in clear delimiter blocks for the model
                 file_contents.append(
-                    f"--- BEGIN FILE: {file_path} ---\n{content}\n--- END FILE: {file_path} ---"
+                    f"--- BEGIN FILE: {file_path}{range_desc} ---\n{content}\n--- END FILE: {file_path}{range_desc} ---"
                 )
-                return f"[File: {file_path}]"
+                return f"[File: {file_path}{range_desc}]"
             except Exception as e:
                 raise RuntimeError(
                     f"Failed to read mentioned file '{file_path}': {e}"
@@ -857,6 +965,49 @@ class GeminiClient:
         finally:
             self.history = old_history
 
+    def compress_history(self, temperature: float = 0.7) -> str:
+        """
+        Compresses the current conversation history by summarizing it using the Gemini model,
+        replacing self.history with the summary turn.
+        """
+        if not self.history:
+            return "No conversation history to compress."
+
+        old_history = list(self.history)
+        summary_prompt = (
+            "Please summarize the key context, user requests, decisions, actions, tool executions, "
+            "and current state of our conversation history so far into a concise, comprehensive summary."
+        )
+
+        self.history = list(old_history)
+        try:
+            summary_text = self.chat(summary_prompt, temperature=temperature)
+        except Exception:
+            self.history = old_history
+            raise
+
+        self.history = [
+            {
+                "role": "user",
+                "parts": [{"text": f"[Previous conversation summary]\n{summary_text}"}],
+            },
+            {
+                "role": "model",
+                "parts": [
+                    {
+                        "text": "Understood. I have internalized the summary of our previous conversation and am ready to continue."
+                    }
+                ],
+            },
+        ]
+        return summary_text
+
+    def clear_history(self) -> None:
+        """
+        Clears the conversation history.
+        """
+        self.history.clear()
+
     def chat(
         self,
         prompt: str,
@@ -869,7 +1020,14 @@ class GeminiClient:
         """
         processed_prompt, _ = self._resolve_and_read_mentions(prompt)
 
-        # Append user message to history
+        # Check AIML first
+        aiml_response = self.aiml_manager.respond(processed_prompt)
+        if aiml_response:
+            self.history.append({"role": "user", "parts": [{"text": processed_prompt}]})
+            self.history.append({"role": "model", "parts": [{"text": aiml_response}]})
+            return aiml_response
+
+        # Append user message to history for Gemini API
         self.history.append({"role": "user", "parts": [{"text": processed_prompt}]})
 
         url = f"{self.base_url}/models/{self.model}:generateContent"
@@ -974,7 +1132,9 @@ class GeminiClient:
 
                 if func_name == "read_file":
                     tool_result = self._execute_read_file(
-                        func_args.get("file_path", "")
+                        func_args.get("file_path", ""),
+                        func_args.get("start_line"),
+                        func_args.get("end_line"),
                     )
                 elif func_name == "write_file":
                     tool_result = self._execute_write_file(
@@ -987,6 +1147,8 @@ class GeminiClient:
                         func_args.get("old_string", ""),
                         func_args.get("new_string", ""),
                         func_args.get("allow_multiple", False),
+                        func_args.get("start_line"),
+                        func_args.get("end_line"),
                     )
                 elif func_name == "apply_patch":
                     tool_result = self._execute_apply_patch(

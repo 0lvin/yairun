@@ -9,7 +9,8 @@ description = "A lightweight execution engine for autonomous agents and skills w
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
-    "httpx>=0.24.0"
+    "httpx>=0.24.0",
+    "python-aiml"
 ]
 
 [project.optional-dependencies]
