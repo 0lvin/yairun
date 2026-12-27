@@ -35,7 +35,20 @@ gemini-client-py/
   - Rate-limit retry handling (429 / `RESOURCE_EXHAUSTED`) with `Retry-After` header extraction, `retryDelay` parsing, and exponential backoff fallback.
 
 ### C. CLI Interface (`gemini_client/cli.py`)
-- `argparse` entry point supporting prompt execution, temperature, model selection, system instructions, and additional functionality of printing usage metadata before exit.
+- `argparse` entry point supporting prompt execution, temperature, model selection, system instructions, and additional functionality of printing usage metadata on exit (including `usageMetadata` token statistics such as `promptTokenCount`, `candidatesTokenCount`, `totalTokenCount`, and `promptTokensDetails` with modality and token counts, e.g.:
+  ```json
+  "usageMetadata": {
+      "promptTokenCount": 1104,
+      "candidatesTokenCount": 1629,
+      "totalTokenCount": 2733,
+      "promptTokensDetails": [
+        {
+          "modality": "TEXT",
+          "tokenCount": 1104
+        }
+      ]
+  }
+  ```).
 
 ### D. Testing (`tests/test_client.py`)
 - Unit tests using `httpx.MockTransport` covering success, errors, file mentions, security traversal, and rate-limit retries.

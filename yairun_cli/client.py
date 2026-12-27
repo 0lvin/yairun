@@ -209,6 +209,9 @@ class GeminiClient:
         initial_backoff: float = 1.0,
         transport: httpx.BaseTransport | None = None,
         workspace_root: str | None = None,
+        thoughts: bool = False,
+        thinking_level: str | int | None = None,
+        thinkingLevel: str | int | None = None,
     ):
         """
         Initialize the Gemini client.
@@ -222,6 +225,8 @@ class GeminiClient:
             initial_backoff: Initial backoff duration in seconds for fallback retries.
             transport: Optional custom httpx transport (useful for mocking during tests).
             workspace_root: Root directory for resolving @file mentions securely.
+            thoughts: Whether to enable returning/showing model thoughts/reasoning.
+            thinking_level: Thinking level for model reasoning (e.g. LOW, MEDIUM, HIGH or budget).
         """
         self.api_key = (
             api_key or os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
@@ -237,6 +242,10 @@ class GeminiClient:
         self.max_retries = max_retries
         self.initial_backoff = initial_backoff
         self.workspace_root = os.path.abspath(workspace_root or os.getcwd())
+        self.thoughts = thoughts
+        self.thinking_level = (
+            thinking_level if thinking_level is not None else thinkingLevel
+        )
         self.skill_manager = SkillManager(workspace_root=self.workspace_root)
         self.agent_manager = AgentManager(workspace_root=self.workspace_root)
         self.history: list[dict[str, Any]] = []
@@ -870,9 +879,18 @@ class GeminiClient:
 
         # Agent loop for handling multi-turn generation and function calls
         while True:
+            gen_config: dict[str, Any] = {"temperature": temperature}
+            thinking_config: dict[str, Any] = {}
+            if self.thoughts:
+                thinking_config["includeThoughts"] = True
+            if self.thinking_level is not None:
+                thinking_config["thinkingLevel"] = self.thinking_level
+            if thinking_config:
+                gen_config["thinkingConfig"] = thinking_config
+
             payload: dict[str, Any] = {
                 "contents": self.history,
-                "generationConfig": {"temperature": temperature},
+                "generationConfig": gen_config,
                 "tools": [TOOLS],
                 "systemInstruction": {"parts": [{"text": eff_sys_inst}]},
             }
@@ -951,8 +969,8 @@ class GeminiClient:
                 func_name = fc.get("name")
                 func_args = fc.get("args", {})
 
-                # Append model turn with functionCall to history
-                self.history.append({"role": "model", "parts": [function_call_part]})
+                # Append model turn with full parts (including thoughts if any) to history
+                self.history.append({"role": "model", "parts": parts})
 
                 if func_name == "read_file":
                     tool_result = self._execute_read_file(
@@ -1026,8 +1044,29 @@ class GeminiClient:
                     self.history.pop()
                 raise ValueError(f"No parts returned in candidate content: {content}")
 
-            response_text = parts[0].get("text", "")
-            self.history.append({"role": "model", "parts": [{"text": response_text}]})
+            self.history.append({"role": "model", "parts": parts})
+
+            thought_texts = [
+                p.get("text", "")
+                for p in parts
+                if (p.get("thought") or p.get("type") == "THOUGHT") and "text" in p
+            ]
+            response_texts = [
+                p.get("text", "")
+                for p in parts
+                if not (p.get("thought") or p.get("type") == "THOUGHT") and "text" in p
+            ]
+
+            response_text = (
+                "\n".join(response_texts)
+                if response_texts
+                else (parts[0].get("text", "") if parts else "")
+            )
+
+            if self.thoughts and thought_texts:
+                thoughts_combined = "\n".join(thought_texts)
+                return f"[Thoughts:\n{thoughts_combined}\n]\n\n{response_text}"
+
             return response_text
 
     def close(self):

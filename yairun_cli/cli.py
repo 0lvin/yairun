@@ -45,6 +45,19 @@ def main():
         help="Gemini API key (or set GEMINI_API_KEY environment variable).",
     )
     parser.add_argument(
+        "--thoughts",
+        action="store_true",
+        default=False,
+        help="Enable returning/showing model thoughts/reasoning (default: disabled).",
+    )
+    parser.add_argument(
+        "--thinking-level",
+        "--thinkingLevel",
+        type=str,
+        default=None,
+        help="Thinking level for model reasoning (e.g. LOW, MEDIUM, HIGH or budget).",
+    )
+    parser.add_argument(
         "--log-level",
         type=str,
         default="WARNING",
@@ -60,7 +73,12 @@ def main():
     )
 
     try:
-        with GeminiClient(api_key=args.api_key, model=args.model) as client:
+        with GeminiClient(
+            api_key=args.api_key,
+            model=args.model,
+            thoughts=args.thoughts,
+            thinking_level=args.thinking_level,
+        ) as client:
             initial_prompt = args.prompt
             print("\n[Conversation mode active. Type 'exit', 'quit', or 'q' to stop.]")
             while True:

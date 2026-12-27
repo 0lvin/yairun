@@ -692,3 +692,206 @@ def test_cli_log_level_argument(monkeypatch):
     from yairun_cli.cli import main
 
     main()
+
+
+def test_thoughts_disabled_by_default():
+    captured_requests = []
+
+    def mock_handler(request: httpx.Request) -> httpx.Response:
+        captured_requests.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {"thought": True, "text": "Internal reasoning..."},
+                                {"text": "Final answer."},
+                            ]
+                        }
+                    }
+                ]
+            },
+        )
+
+    transport = httpx.MockTransport(mock_handler)
+    with GeminiClient(
+        api_key="fake-key", transport=transport, thoughts=False
+    ) as client:
+        res = client.generate_content("Question")
+        # Since thoughts=False, thought parts are ignored and only response text is returned
+        assert res == "Final answer."
+
+        import json
+
+        body = json.loads(captured_requests[0].read())
+        gen_config = body.get("generationConfig", {})
+        assert "thinkingConfig" not in gen_config
+
+
+def test_thoughts_enabled():
+    captured_requests = []
+
+    def mock_handler(request: httpx.Request) -> httpx.Response:
+        captured_requests.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {"thought": True, "text": "Step 1: analyze question."},
+                                {"text": "Answer is 42."},
+                            ]
+                        }
+                    }
+                ]
+            },
+        )
+
+    transport = httpx.MockTransport(mock_handler)
+    with GeminiClient(api_key="fake-key", transport=transport, thoughts=True) as client:
+        res = client.generate_content("What is the meaning of life?")
+        assert "[Thoughts:" in res
+        assert "Step 1: analyze question." in res
+        assert "Answer is 42." in res
+
+        import json
+
+        body = json.loads(captured_requests[0].read())
+        gen_config = body.get("generationConfig", {})
+        assert gen_config.get("thinkingConfig") == {"includeThoughts": True}
+
+
+def test_thinking_level():
+    captured_requests = []
+
+    def mock_handler(request: httpx.Request) -> httpx.Response:
+        captured_requests.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {"text": "Thinking result."},
+                            ]
+                        }
+                    }
+                ]
+            },
+        )
+
+    transport = httpx.MockTransport(mock_handler)
+    with GeminiClient(
+        api_key="fake-key", transport=transport, thinking_level="MEDIUM"
+    ) as client:
+        res = client.generate_content("Analyze this.")
+        assert res == "Thinking result."
+
+        import json
+
+        body = json.loads(captured_requests[0].read())
+        gen_config = body.get("generationConfig", {})
+        assert gen_config.get("thinkingConfig") == {"thinkingLevel": "MEDIUM"}
+
+
+def test_thoughts_and_thinking_level():
+    captured_requests = []
+
+    def mock_handler(request: httpx.Request) -> httpx.Response:
+        captured_requests.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {"thought": True, "text": "Reasoning..."},
+                                {"text": "Answer."},
+                            ]
+                        }
+                    }
+                ]
+            },
+        )
+
+    transport = httpx.MockTransport(mock_handler)
+    with GeminiClient(
+        api_key="fake-key", transport=transport, thoughts=True, thinking_level="HIGH"
+    ) as client:
+        res = client.generate_content("Complex question.")
+        assert "[Thoughts:" in res
+
+        import json
+
+        body = json.loads(captured_requests[0].read())
+        gen_config = body.get("generationConfig", {})
+        assert gen_config.get("thinkingConfig") == {
+            "includeThoughts": True,
+            "thinkingLevel": "HIGH",
+        }
+
+
+def test_cli_thinking_level_argument(monkeypatch):
+    inputs = iter(["exit"])
+    monkeypatch.setattr("builtins.input", lambda prompt="": next(inputs))
+    monkeypatch.setenv("GEMINI_API_KEY", "fake-key")
+    captured_init_kwargs = {}
+
+    class MockGeminiClient:
+        def __init__(self, *args, **kwargs):
+            captured_init_kwargs.update(kwargs)
+            captured_init_kwargs["args"] = args
+
+        def chat(self, prompt, system_instruction=None, temperature=0.7):
+            return f"Echo: {prompt}"
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+    monkeypatch.setattr("yairun_cli.cli.GeminiClient", MockGeminiClient)
+    monkeypatch.setattr("sys.argv", ["yairun", "Hello", "--thinking-level", "HIGH"])
+
+    from yairun_cli.cli import main
+
+    main()
+
+    assert captured_init_kwargs.get("thinking_level") == "HIGH"
+
+
+def test_cli_thinking_level_camel_case_argument(monkeypatch):
+    inputs = iter(["exit"])
+    monkeypatch.setattr("builtins.input", lambda prompt="": next(inputs))
+    monkeypatch.setenv("GEMINI_API_KEY", "fake-key")
+    captured_init_kwargs = {}
+
+    class MockGeminiClient:
+        def __init__(self, *args, **kwargs):
+            captured_init_kwargs.update(kwargs)
+            captured_init_kwargs["args"] = args
+
+        def chat(self, prompt, system_instruction=None, temperature=0.7):
+            return f"Echo: {prompt}"
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+    monkeypatch.setattr("yairun_cli.cli.GeminiClient", MockGeminiClient)
+    monkeypatch.setattr("sys.argv", ["yairun", "Hello", "--thinkingLevel", "LOW"])
+
+    from yairun_cli.cli import main
+
+    main()
+
+    assert captured_init_kwargs.get("thinking_level") == "LOW"
