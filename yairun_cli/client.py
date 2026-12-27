@@ -584,24 +584,77 @@ class GeminiClient:
 
     def _execute_run_shell_command(self, command: str) -> dict[str, Any]:
         """
-        Executes a shell command in the workspace root.
+        Executes a shell command in the workspace root, displaying a progress
+        spinner while capturing stdout and stderr separately and logging the
+        full output to logging.debug.
         """
         try:
             print(f"[Tool Execution: run_shell_command('{command}')]")
+            import selectors
             import subprocess
 
-            result = subprocess.run(
+            process = subprocess.Popen(
                 command,
                 shell=True,
-                capture_output=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                stdin=subprocess.PIPE,
                 text=True,
                 cwd=self.workspace_root,
-                timeout=60,
+                bufsize=1,
             )
+
+            stdout_lines = []
+            stderr_lines = []
+            spinner_chars = ["|", "/", "-", "\\"]
+            spinner_idx = 0
+
+            sel = selectors.DefaultSelector()
+            if process.stdout:
+                sel.register(process.stdout, selectors.EVENT_READ, data="stdout")
+            if process.stderr:
+                sel.register(process.stderr, selectors.EVENT_READ, data="stderr")
+
+            while sel.get_map():
+                events = sel.select(timeout=0.1)
+                for key, mask in events:
+                    stream = key.fileobj
+                    line = stream.readline()
+                    if not line:
+                        sel.unregister(stream)
+                        continue
+                    if key.data == "stdout":
+                        stdout_lines.append(line)
+                    else:
+                        stderr_lines.append(line)
+
+                    spinner_char = spinner_chars[spinner_idx % len(spinner_chars)]
+                    spinner_idx += 1
+                    sys.stdout.write(f"\r\033[K[Running...] {spinner_char}")
+                    sys.stdout.flush()
+
+                if process.poll() is not None and not sel.get_map():
+                    break
+
+            returncode = process.wait()
+            sys.stdout.write(f"\r\033[K[Completed with exit code {returncode}]\n")
+            sys.stdout.flush()
+
+            full_stdout = "".join(stdout_lines)
+            full_stderr = "".join(stderr_lines)
+
+            logger.debug(
+                "Shell command output for %r (exit code %d):\nStdout:\n%s\nStderr:\n%s",
+                command,
+                returncode,
+                full_stdout,
+                full_stderr,
+            )
+
             return {
-                "exit_code": result.returncode,
-                "stdout": result.stdout,
-                "stderr": result.stderr,
+                "exit_code": returncode,
+                "stdout": full_stdout,
+                "stderr": full_stderr,
             }
         except Exception as e:
             return {"error": f"Failed to execute shell command '{command}': {e}"}

@@ -35,7 +35,7 @@ gemini-client-py/
   - Rate-limit retry handling (429 / `RESOURCE_EXHAUSTED`) with `Retry-After` header extraction, `retryDelay` parsing, and exponential backoff fallback.
 
 ### C. CLI Interface (`gemini_client/cli.py`)
-- `argparse` entry point supporting prompt execution, temperature, model selection, and system instructions.
+- `argparse` entry point supporting prompt execution, temperature, model selection, system instructions, and additional functionality of printing usage metadata before exit.
 
 ### D. Testing (`tests/test_client.py`)
 - Unit tests using `httpx.MockTransport` covering success, errors, file mentions, security traversal, and rate-limit retries.
@@ -78,21 +78,24 @@ To evolve the client into an autonomous agent capable of multi-step execution, t
 ### G. Lifecycle & Event Hooks (`yairun_cli/hooks.py`)
 - **Lifecycle & Event Hooks (`/hooks`):** Implement hook mechanisms (pre-tool, post-tool, pre-agent, post-agent, session start/end) allowing custom Python scripts or actions to intercept, validate, or modify agent executions and tool calls.
 
-### H. AIML (ALICE) Integration (`gemini_client/aiml.py` & `.agents/aiml/*.aiml`)
-- **AIML Parser / Engine:** Integrate an AIML (Artificial Intelligence Markup Language / ALICE) parser or interpreter engine to load and process AIML bot files located in `.agents/aiml/*.aiml`.
+### H. AIML (ALICE) Integration & Model Thought Verification (`gemini_client/aiml.py` & `.agents/aiml/*.aiml`)
+- **AIML Parser / Engine & Initial Response Fallback:** Integrate an AIML (Artificial Intelligence Markup Language / ALICE) parser or engine to load and process AIML bot files located in `.agents/aiml/*.aiml`, serving as deterministic initial responses or pattern-matched defaults before LLM engagement.
 - **Hybrid Conversation & Fallback:** Integrate AIML pattern matching alongside Gemini LLM generation, allowing deterministic AIML responses for patterned intents or fallback handling.
 - **AIML Tool / Skill:** Expose AIML bot querying as a tool or skill to the Gemini agent or CLI interface.
+- **Model Thought & Reasoning Verification:** Ensure model internal thought processes, reasoning blocks, and chain-of-thought outputs are properly captured, validated, and unsilenced in logging or display modes.
 
 ### I. Advanced Unified AI CLI Capabilities
 - **Model Provider Agnosticism & Multi-Backend Routing (`yairun_cli/providers.py`):** Abstract LLM backends to support interchangeable providers (OpenAI, Anthropic Claude, Groq, Mistral, Ollama / Local LLMs) alongside Gemini.
+- **Dynamic Model Selection & Fallback (`yairun_cli/models.py`):** Automatic model discovery, priority-based fallback for unavailable models, and cost-efficient lightweight model selection when full-power models are unnecessary.
 - **Retrieval-Augmented Generation (RAG) & Vector Search (`yairun_cli/rag.py`):** Local vector database indexing and semantic search tools (`search_codebase` / `vector_query`) for repository code and documentation exploration.
 
 ### J. Model Context Protocol (MCP) Client & Server Support (`yairun_cli/mcp.py`)
 - **Model Context Protocol (MCP) Client & Server Support (`yairun_cli/mcp.py`):** Integrate MCP support to dynamically connect with external MCP servers (databases, GitHub, Slack) for standardized tool discovery.
+- **Dynamic Tool Limiting & Relevance Detection (`yairun_cli/tools.py`):** Intelligent filtering and scoping of tools passed to the model based on semantic request detection rather than providing the entire tool registry at once.
 - **Session Persistence, Export & Checkpointing (`yairun_cli/sessions.py`):** Save, load, resume, and export interactive conversation histories and session transcripts (`--resume`).
 - **Interactive UI / TUI & Streaming (`yairun_cli/tui.py`):** Real-time token streaming (`streamGenerateContent`), Rich terminal syntax highlighting, and spinners during tool execution.
 - **Interactive Prompt Input & Cursor Movement (`yairun_cli/cli.py`):** Support for advanced prompt input with cursor movement, line editing, and history navigation.
-- **Shell Command Output TTY Display (`yairun_cli/client.py`):** Real-time execution of shell commands (`run_shell_command`) displaying the current output line updated dynamically using carriage return (`\r` and `\033[K`).
+- **Shell Command Progress Bar & Debug Logging (`yairun_cli/client.py`):** Execution of shell commands (`run_shell_command`) displaying a progress bar/spinner instead of raw output, with full command output written to `logging.debug`.
 - **Configuration Management & Profiles (`yairun_cli/config.py`):** Global and project-level configuration (`~/.yairun/config.yaml`, `.yairun.yaml`) for default models, profiles, and settings.
 - **Security, Sandboxing & Permission Prompts (`yairun_cli/security.py`):** Interactive confirmation prompts (`[y/N]`) for high-impact tools and strict path boundary enforcement.
 - **Plugin Ecosystem & Extension Manager (`yairun_cli/plugins.py`):** Dynamic loading and installation of community plugins and custom tool packages.
