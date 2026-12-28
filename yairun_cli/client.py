@@ -1,3 +1,5 @@
+"""Gemini API client with workspace tools, skills, and agent support."""
+
 import io
 import json
 import logging
@@ -21,6 +23,8 @@ logger = logging.getLogger(__name__)
 
 @dataclass
 class _HttpResponse:
+    """Normalized HTTP response used by the Gemini request loop."""
+
     status_code: int
     headers: Mapping[str, str]
     body: bytes
@@ -877,6 +881,7 @@ class GeminiClient:
         referenced_files = set()
 
         def replace_mention(match: re.Match) -> str:
+            """Replace one workspace mention with a reference marker."""
             file_path = match.group(1)
             start_str = match.group(2)
             end_str = match.group(3)
@@ -1305,7 +1310,9 @@ class GeminiClient:
         """Close the client (urllib does not retain an open connection)."""
 
     def __enter__(self):
+        """Return the client for use as a context manager."""
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb):
+        """Close the client when leaving a context manager."""
         self.close()

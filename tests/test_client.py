@@ -1,3 +1,5 @@
+"""Tests for Gemini client behavior and workspace tools."""
+
 import json as json_module
 import time
 import urllib.error
@@ -10,12 +12,14 @@ from yairun_cli import GeminiClient
 
 @pytest.fixture(autouse=True)
 def disable_aiml_responses(monkeypatch):
+    """Disable AIML responses so client tests use the mock transport."""
     monkeypatch.setattr(
         "yairun_cli.client.AIMLManager.respond", lambda self, user_input: ""
     )
 
 
 def test_missing_api_key(monkeypatch):
+    """Test missing api key."""
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
     with pytest.raises(ValueError, match="Gemini API key must be provided"):
@@ -26,6 +30,7 @@ def test_generate_content_success():
     """Return a decoded candidate from the injected transport."""
 
     def mock_handler(request: http_mock.Request) -> http_mock.Response:
+        """Return a mocked HTTP response for the request."""
         assert "generateContent" in str(request.url)
         assert "key=fake-key" in str(request.url)
 
@@ -53,6 +58,7 @@ def test_generate_content_uses_standard_library_http_client(monkeypatch):
         """Response stub for the standard-library request test."""
 
         def __init__(self):
+            """Initialize the test double."""
             self.status = 200
             self.headers = {}
 
@@ -68,6 +74,7 @@ def test_generate_content_uses_standard_library_http_client(monkeypatch):
             return json_module.dumps(response_data).encode("utf-8")
 
     def mock_urlopen(request, timeout):
+        """Return a mocked urllib response and validate the request."""
         assert request.full_url.endswith("generateContent?key=fake-key")
         assert request.get_method() == "POST"
         assert request.headers["Content-type"] == "application/json"
@@ -81,7 +88,10 @@ def test_generate_content_uses_standard_library_http_client(monkeypatch):
 
 
 def test_generate_content_error():
+    """Test generate content error."""
+
     def mock_handler(request: http_mock.Request) -> http_mock.Response:
+        """Return a mocked HTTP response for the request."""
         return http_mock.Response(400, json={"error": {"message": "Bad Request"}})
 
     transport = http_mock.MockTransport(mock_handler)
@@ -93,12 +103,14 @@ def test_generate_content_error():
 
 
 def test_file_mention_resolution(tmp_path):
+    """Test file mention resolution."""
     test_file = tmp_path / "sample.txt"
     test_file.write_text("Hello from sample file content!", encoding="utf-8")
 
     captured_requests = []
 
     def mock_handler(request: http_mock.Request) -> http_mock.Response:
+        """Return a mocked HTTP response for the request."""
         captured_requests.append(request)
         response_data = {
             "candidates": [{"content": {"parts": [{"text": "Processed file prompt."}]}}]
@@ -122,6 +134,7 @@ def test_file_mention_resolution(tmp_path):
 
 
 def test_file_mention_not_found(tmp_path):
+    """Test file mention not found."""
     transport = http_mock.MockTransport(lambda r: http_mock.Response(200, json={}))
     with (
         GeminiClient(
@@ -133,6 +146,7 @@ def test_file_mention_not_found(tmp_path):
 
 
 def test_file_mention_security_traversal(tmp_path):
+    """Test file mention security traversal."""
     transport = http_mock.MockTransport(lambda r: http_mock.Response(200, json={}))
     with (
         GeminiClient(
@@ -144,9 +158,11 @@ def test_file_mention_security_traversal(tmp_path):
 
 
 def test_rate_limit_retry_success():
+    """Test rate limit retry success."""
     attempts = 0
 
     def mock_handler(request: http_mock.Request) -> http_mock.Response:
+        """Return a mocked HTTP response for the request."""
         nonlocal attempts
         attempts += 1
         if attempts < 3:
@@ -179,12 +195,14 @@ def test_rate_limit_retry_success():
 
 def test_rate_limit_retry_with_response_delay(monkeypatch):
     # Mock time.sleep to record sleep duration
+    """Test rate limit retry with response delay."""
     slept_durations = []
     monkeypatch.setattr(time, "sleep", lambda secs: slept_durations.append(secs))
 
     attempts = 0
 
     def mock_handler(request: http_mock.Request) -> http_mock.Response:
+        """Return a mocked HTTP response for the request."""
         nonlocal attempts
         attempts += 1
         if attempts == 1:
@@ -219,7 +237,10 @@ def test_rate_limit_retry_with_response_delay(monkeypatch):
 
 
 def test_rate_limit_retry_exhaustion():
+    """Test rate limit retry exhaustion."""
+
     def mock_handler(request: http_mock.Request) -> http_mock.Response:
+        """Return a mocked HTTP response for the request."""
         return http_mock.Response(
             429,
             json={
@@ -241,10 +262,12 @@ def test_rate_limit_retry_exhaustion():
 
 
 def test_client_chat_history():
+    """Test client chat history."""
     responses = ["Hello there!", "I am doing well, thank you."]
     call_count = 0
 
     def mock_handler(request: http_mock.Request) -> http_mock.Response:
+        """Return a mocked HTTP response for the request."""
         nonlocal call_count
         import json
 
@@ -280,21 +303,28 @@ def test_client_chat_history():
 
 
 def test_cli_conversation_mode(monkeypatch, capsys):
+    """Test cli conversation mode."""
     inputs = iter(["What is Python?", "exit"])
     monkeypatch.setattr("builtins.input", lambda prompt="": next(inputs))
     monkeypatch.setenv("GEMINI_API_KEY", "fake-key")
 
     class MockGeminiClient:
+        """Minimal Gemini client double for CLI tests."""
+
         def __init__(self, *args, **kwargs):
+            """Initialize the test double."""
             self.history = []
 
         def chat(self, prompt, system_instruction=None, temperature=0.7):
+            """Return a deterministic chat response."""
             return f"Echo: {prompt}"
 
         def __enter__(self):
+            """Return the test double as a context manager."""
             return self
 
         def __exit__(self, *args):
+            """Leave the test double context manager."""
             pass
 
     monkeypatch.setattr("yairun_cli.cli.GeminiClient", MockGeminiClient)
@@ -310,12 +340,14 @@ def test_cli_conversation_mode(monkeypatch, capsys):
 
 
 def test_function_calling_read_file(tmp_path):
+    """Test function calling read file."""
     test_file = tmp_path / "data.txt"
     test_file.write_text("Secret file content via function call.", encoding="utf-8")
 
     calls = 0
 
     def mock_handler(request: http_mock.Request) -> http_mock.Response:
+        """Return a mocked HTTP response for the request."""
         nonlocal calls
         calls += 1
         import json
@@ -374,9 +406,11 @@ def test_function_calling_read_file(tmp_path):
 
 
 def test_function_calling_write_file(tmp_path):
+    """Test function calling write file."""
     calls = 0
 
     def mock_handler(request: http_mock.Request) -> http_mock.Response:
+        """Return a mocked HTTP response for the request."""
         nonlocal calls
         calls += 1
         if calls == 1:
@@ -425,12 +459,14 @@ def test_function_calling_write_file(tmp_path):
 
 
 def test_function_calling_edit_file(tmp_path):
+    """Test function calling edit file."""
     test_file = tmp_path / "config.txt"
     test_file.write_text("DEBUG = True\n", encoding="utf-8")
 
     calls = 0
 
     def mock_handler(request: http_mock.Request) -> http_mock.Response:
+        """Return a mocked HTTP response for the request."""
         nonlocal calls
         calls += 1
         if calls == 1:
@@ -478,12 +514,14 @@ def test_function_calling_edit_file(tmp_path):
 
 
 def test_function_calling_list_directory(tmp_path):
+    """Test function calling list directory."""
     (tmp_path / "file1.txt").write_text("a")
     (tmp_path / "subdir").mkdir()
 
     calls = 0
 
     def mock_handler(request: http_mock.Request) -> http_mock.Response:
+        """Return a mocked HTTP response for the request."""
         nonlocal calls
         calls += 1
         if calls == 1:
@@ -526,6 +564,7 @@ def test_function_calling_list_directory(tmp_path):
 
 
 def test_function_calling_search_files(tmp_path):
+    """Test function calling search files."""
     (tmp_path / "search_target.py").write_text(
         "def target_function():\n    pass\n", encoding="utf-8"
     )
@@ -533,6 +572,7 @@ def test_function_calling_search_files(tmp_path):
     calls = 0
 
     def mock_handler(request: http_mock.Request) -> http_mock.Response:
+        """Return a mocked HTTP response for the request."""
         nonlocal calls
         calls += 1
         if calls == 1:
@@ -575,9 +615,11 @@ def test_function_calling_search_files(tmp_path):
 
 
 def test_function_calling_run_shell_command(tmp_path):
+    """Test function calling run shell command."""
     calls = 0
 
     def mock_handler(request: http_mock.Request) -> http_mock.Response:
+        """Return a mocked HTTP response for the request."""
         nonlocal calls
         calls += 1
         if calls == 1:
@@ -620,12 +662,14 @@ def test_function_calling_run_shell_command(tmp_path):
 
 
 def test_function_calling_execute_script(tmp_path):
+    """Test function calling execute script."""
     script = tmp_path / "hello.py"
     script.write_text("print('Hello from script')", encoding="utf-8")
 
     calls = 0
 
     def mock_handler(request: http_mock.Request) -> http_mock.Response:
+        """Return a mocked HTTP response for the request."""
         nonlocal calls
         calls += 1
         if calls == 1:
@@ -668,6 +712,7 @@ def test_function_calling_execute_script(tmp_path):
 
 
 def test_function_calling_apply_patch(tmp_path):
+    """Test function calling apply patch."""
     patch_target = tmp_path / "app.py"
     patch_target.write_text("def hello():\n    return 'old'\n", encoding="utf-8")
 
@@ -679,6 +724,7 @@ def test_function_calling_apply_patch(tmp_path):
     calls = 0
 
     def mock_handler(request: http_mock.Request) -> http_mock.Response:
+        """Return a mocked HTTP response for the request."""
         nonlocal calls
         calls += 1
         if calls == 1:
@@ -720,22 +766,29 @@ def test_function_calling_apply_patch(tmp_path):
 
 
 def test_cli_log_level_argument(monkeypatch):
+    """Test cli log level argument."""
     inputs = iter(["exit"])
     monkeypatch.setattr("builtins.input", lambda prompt="": next(inputs))
     monkeypatch.setenv("GEMINI_API_KEY", "fake-key")
     monkeypatch.setattr("sys.argv", ["yairun", "--log-level", "DEBUG", "Hello"])
 
     class MockGeminiClient:
+        """Minimal Gemini client double for CLI tests."""
+
         def __init__(self, *args, **kwargs):
+            """Initialize the test double."""
             self.history = []
 
         def chat(self, prompt, system_instruction=None, temperature=0.7):
+            """Return a deterministic chat response."""
             return f"Echo: {prompt}"
 
         def __enter__(self):
+            """Return the test double as a context manager."""
             return self
 
         def __exit__(self, *args):
+            """Leave the test double context manager."""
             pass
 
     monkeypatch.setattr("yairun_cli.cli.GeminiClient", MockGeminiClient)
@@ -746,9 +799,11 @@ def test_cli_log_level_argument(monkeypatch):
 
 
 def test_thoughts_disabled_by_default():
+    """Test thoughts disabled by default."""
     captured_requests = []
 
     def mock_handler(request: http_mock.Request) -> http_mock.Response:
+        """Return a mocked HTTP response for the request."""
         captured_requests.append(request)
         return http_mock.Response(
             200,
@@ -782,9 +837,11 @@ def test_thoughts_disabled_by_default():
 
 
 def test_thoughts_enabled():
+    """Test thoughts enabled."""
     captured_requests = []
 
     def mock_handler(request: http_mock.Request) -> http_mock.Response:
+        """Return a mocked HTTP response for the request."""
         captured_requests.append(request)
         return http_mock.Response(
             200,
@@ -817,9 +874,11 @@ def test_thoughts_enabled():
 
 
 def test_thinking_level():
+    """Test thinking level."""
     captured_requests = []
 
     def mock_handler(request: http_mock.Request) -> http_mock.Response:
+        """Return a mocked HTTP response for the request."""
         captured_requests.append(request)
         return http_mock.Response(
             200,
@@ -851,9 +910,11 @@ def test_thinking_level():
 
 
 def test_thoughts_and_thinking_level():
+    """Test thoughts and thinking level."""
     captured_requests = []
 
     def mock_handler(request: http_mock.Request) -> http_mock.Response:
+        """Return a mocked HTTP response for the request."""
         captured_requests.append(request)
         return http_mock.Response(
             200,
@@ -889,23 +950,30 @@ def test_thoughts_and_thinking_level():
 
 
 def test_cli_thinking_level_argument(monkeypatch):
+    """Test cli thinking level argument."""
     inputs = iter(["exit"])
     monkeypatch.setattr("builtins.input", lambda prompt="": next(inputs))
     monkeypatch.setenv("GEMINI_API_KEY", "fake-key")
     captured_init_kwargs = {}
 
     class MockGeminiClient:
+        """Minimal Gemini client double for CLI tests."""
+
         def __init__(self, *args, **kwargs):
+            """Initialize the test double."""
             captured_init_kwargs.update(kwargs)
             captured_init_kwargs["args"] = args
 
         def chat(self, prompt, system_instruction=None, temperature=0.7):
+            """Return a deterministic chat response."""
             return f"Echo: {prompt}"
 
         def __enter__(self):
+            """Return the test double as a context manager."""
             return self
 
         def __exit__(self, *args):
+            """Leave the test double context manager."""
             pass
 
     monkeypatch.setattr("yairun_cli.cli.GeminiClient", MockGeminiClient)
@@ -919,23 +987,30 @@ def test_cli_thinking_level_argument(monkeypatch):
 
 
 def test_cli_thinking_level_camel_case_argument(monkeypatch):
+    """Test cli thinking level camel case argument."""
     inputs = iter(["exit"])
     monkeypatch.setattr("builtins.input", lambda prompt="": next(inputs))
     monkeypatch.setenv("GEMINI_API_KEY", "fake-key")
     captured_init_kwargs = {}
 
     class MockGeminiClient:
+        """Minimal Gemini client double for CLI tests."""
+
         def __init__(self, *args, **kwargs):
+            """Initialize the test double."""
             captured_init_kwargs.update(kwargs)
             captured_init_kwargs["args"] = args
 
         def chat(self, prompt, system_instruction=None, temperature=0.7):
+            """Return a deterministic chat response."""
             return f"Echo: {prompt}"
 
         def __enter__(self):
+            """Return the test double as a context manager."""
             return self
 
         def __exit__(self, *args):
+            """Leave the test double context manager."""
             pass
 
     monkeypatch.setattr("yairun_cli.cli.GeminiClient", MockGeminiClient)
@@ -949,6 +1024,7 @@ def test_cli_thinking_level_camel_case_argument(monkeypatch):
 
 
 def test_compress_history_empty():
+    """Test compress history empty."""
     transport = http_mock.MockTransport(lambda r: http_mock.Response(200, json={}))
     with GeminiClient(api_key="fake-key", transport=transport) as client:
         res = client.compress_history()
@@ -957,7 +1033,10 @@ def test_compress_history_empty():
 
 
 def test_compress_history_success():
+    """Test compress history success."""
+
     def mock_handler(request: http_mock.Request) -> http_mock.Response:
+        """Return a mocked HTTP response for the request."""
         return http_mock.Response(
             200,
             json={
@@ -990,6 +1069,7 @@ def test_compress_history_success():
 
 
 def test_cli_compress_command(monkeypatch):
+    """Test cli compress command."""
     inputs = iter(["/compress", "exit"])
     monkeypatch.setattr("builtins.input", lambda prompt="": next(inputs))
     monkeypatch.setenv("GEMINI_API_KEY", "fake-key")
@@ -997,21 +1077,28 @@ def test_cli_compress_command(monkeypatch):
     compressed_called = False
 
     class MockGeminiClient:
+        """Minimal Gemini client double for CLI tests."""
+
         def __init__(self, *args, **kwargs):
+            """Initialize the test double."""
             self.history = [{"role": "user", "parts": [{"text": "test"}]}]
 
         def compress_history(self, temperature=0.7):
+            """Return a deterministic compression summary."""
             nonlocal compressed_called
             compressed_called = True
             return "Mock summary."
 
         def chat(self, prompt, system_instruction=None, temperature=0.7):
+            """Return a deterministic chat response."""
             return f"Echo: {prompt}"
 
         def __enter__(self):
+            """Return the test double as a context manager."""
             return self
 
         def __exit__(self, *args):
+            """Leave the test double context manager."""
             pass
 
     monkeypatch.setattr("yairun_cli.cli.GeminiClient", MockGeminiClient)
@@ -1025,6 +1112,7 @@ def test_cli_compress_command(monkeypatch):
 
 
 def test_clear_history():
+    """Test clear history."""
     transport = http_mock.MockTransport(lambda r: http_mock.Response(200, json={}))
     with GeminiClient(api_key="fake-key", transport=transport) as client:
         client.history = [{"role": "user", "parts": [{"text": "hello"}]}]
@@ -1033,6 +1121,7 @@ def test_clear_history():
 
 
 def test_cli_clear_command(monkeypatch):
+    """Test cli clear command."""
     inputs = iter(["/clear", "exit"])
     monkeypatch.setattr("builtins.input", lambda prompt="": next(inputs))
     monkeypatch.setenv("GEMINI_API_KEY", "fake-key")
@@ -1040,21 +1129,28 @@ def test_cli_clear_command(monkeypatch):
     cleared_called = False
 
     class MockGeminiClient:
+        """Minimal Gemini client double for CLI tests."""
+
         def __init__(self, *args, **kwargs):
+            """Initialize the test double."""
             self.history = [{"role": "user", "parts": [{"text": "test"}]}]
 
         def clear_history(self):
+            """Clear the test double conversation history."""
             nonlocal cleared_called
             cleared_called = True
             self.history.clear()
 
         def chat(self, prompt, system_instruction=None, temperature=0.7):
+            """Return a deterministic chat response."""
             return f"Echo: {prompt}"
 
         def __enter__(self):
+            """Return the test double as a context manager."""
             return self
 
         def __exit__(self, *args):
+            """Leave the test double context manager."""
             pass
 
     monkeypatch.setattr("yairun_cli.cli.GeminiClient", MockGeminiClient)
@@ -1068,6 +1164,7 @@ def test_cli_clear_command(monkeypatch):
 
 
 def test_read_file_with_ranges(tmp_path):
+    """Test read file with ranges."""
     test_file = tmp_path / "multiline.txt"
     test_file.write_text("Line 1\nLine 2\nLine 3\nLine 4\nLine 5\n", encoding="utf-8")
 
@@ -1080,6 +1177,7 @@ def test_read_file_with_ranges(tmp_path):
 
 
 def test_edit_file_with_ranges(tmp_path):
+    """Test edit file with ranges."""
     test_file = tmp_path / "multiline.txt"
     test_file.write_text("TODO\nLine 2\nTODO\nLine 4\n", encoding="utf-8")
 
@@ -1102,6 +1200,7 @@ def test_edit_file_with_ranges(tmp_path):
 
 
 def test_file_mention_with_range_resolution(tmp_path):
+    """Test file mention with range resolution."""
     test_file = tmp_path / "multiline.txt"
     test_file.write_text("Line 1\nLine 2\nLine 3\nLine 4\nLine 5\n", encoding="utf-8")
 

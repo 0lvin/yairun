@@ -1,3 +1,5 @@
+"""Command-line interface for interactive Gemini conversations."""
+
 import argparse
 import logging
 import sys
@@ -10,6 +12,7 @@ RESET = "\033[0m"
 
 
 def main():
+    """Parse command-line arguments and run the interactive conversation."""
     parser = argparse.ArgumentParser(
         description="Gemini Runner: Autonomous agent and skill execution engine with interactive user prompting."
     )

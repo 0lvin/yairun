@@ -86,13 +86,17 @@ def _words(text: str, *, pattern: bool = False) -> list[str]:
 
 
 def _sentences(text: str) -> list[str]:
+    """Split text into normalized non-empty AIML sentences."""
     return [part.strip() for part in re.split(r"[.!?]+", text) if part.strip()]
 
 
 class _Node:
+    """Store one node in the AIML pattern matching trie."""
+
     __slots__ = ("children", "template")
 
     def __init__(self) -> None:
+        """Initialize an empty trie node."""
         self.children: dict[str, _Node] = {}
         self.template: ET.Element | None = None
 
@@ -105,6 +109,7 @@ class AIMLManager:
         workspace_root: str | None = None,
         aiml_dirs: list[str] | None = None,
     ):
+        """Initialize the manager and load rules from the workspace."""
         self.workspace_root = os.path.abspath(workspace_root or os.getcwd())
         self.aiml_dirs = (
             aiml_dirs if aiml_dirs is not None else [".agents/aiml", "aiml"]
@@ -147,6 +152,7 @@ class AIMLManager:
         return self.loaded_files
 
     def _load_document(self, root: ET.Element, source: str) -> None:
+        """Load categories and topics from one parsed AIML document."""
         unsupported: set[str] = set()
         for element in root:
             if element.tag == "category":
@@ -177,6 +183,7 @@ class AIMLManager:
     def _add_category(
         self, category: ET.Element, topic: str, source: str, unsupported: set[str]
     ) -> None:
+        """Add one validated category to the pattern matching trie."""
         tags = [child.tag for child in category]
         if tags not in (["pattern", "template"], ["pattern", "that", "template"]):
             logger.warning("Invalid AIML category in %s: %s", source, tags)
@@ -224,6 +231,7 @@ class AIMLManager:
         node.template = template
 
     def _match(self, text: str) -> tuple[ET.Element, list[list[str]]] | None:
+        """Find the highest-priority template and wildcard captures for text."""
         sources = (text, self._that, self._predicates.get("topic", ""))
         matches = [list(re.finditer(r"[^\W_]+", source)) for source in sources]
         if not matches[0]:
@@ -237,6 +245,7 @@ class AIMLManager:
         def walk(
             node: _Node, pos: int, section: int, captures: list[list[str]]
         ) -> tuple[ET.Element, list[list[str]]] | None:
+            """Walk the trie while collecting wildcard capture groups."""
             if pos == len(words):
                 return (node.template, captures) if node.template is not None else None
             word = words[pos]
@@ -291,6 +300,7 @@ class AIMLManager:
         return result
 
     def _respond_sentence(self, text: str, depth: int) -> str:
+        """Match and render a single sentence, enforcing reduction limits."""
         if depth >= 64:
             raise RuntimeError("AIML symbolic reduction exceeded 64 levels")
         match = self._match(text)
@@ -302,6 +312,7 @@ class AIMLManager:
     def _render_contents(
         self, element: ET.Element, captures: list[list[str]], depth: int
     ) -> str:
+        """Render an element's text and child elements."""
         parts = [element.text or ""]
         for child in element:
             parts.append(self._render(child, captures, depth))
@@ -310,6 +321,7 @@ class AIMLManager:
 
     @staticmethod
     def _capture(element: ET.Element, values: list[str]) -> str:
+        """Return a one-based wildcard capture value."""
         index = int(element.get("index", "1"))
         if index < 1:
             raise ValueError(f"Invalid AIML <{element.tag}> index {index}")
@@ -320,6 +332,7 @@ class AIMLManager:
 
     @staticmethod
     def _history(element: ET.Element, entries: list[list[str]]) -> str:
+        """Resolve an indexed request or response history entry."""
         index = element.get("index", "1").split(",")
         if len(index) > 2:
             raise ValueError(f"Invalid AIML history index: {element.get('index')}")
@@ -339,9 +352,11 @@ class AIMLManager:
     def _render(
         self, element: ET.Element, captures: list[list[str]], depth: int
     ) -> str:
+        """Render one supported AIML template element."""
         tag = element.tag
 
         def contents() -> str:
+            """Render the current element's child contents."""
             return self._render_contents(element, captures, depth)
 
         if tag in {"star", "thatstar", "topicstar"}:
@@ -444,6 +459,7 @@ class AIMLManager:
         raise ValueError(f"Unsupported AIML element <{tag}>")
 
     def _condition_matches(self, name: str, pattern: str) -> bool:
+        """Return whether a predicate matches an AIML wildcard pattern."""
         tokens = _words(pattern, pattern=True)
         regex = r"\s+".join(
             r".+" if token in {"*", "_"} else re.escape(token) for token in tokens
@@ -456,6 +472,7 @@ class AIMLManager:
     def _learn(
         self, element: ET.Element, captures: list[list[str]], depth: int
     ) -> None:
+        """Evaluate and register categories contained in a learn element."""
         if element.text and element.text.strip():
             raise ValueError("AIML external-file <learn> is not supported")
         for category in element:

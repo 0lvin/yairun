@@ -1,3 +1,5 @@
+"""Tests for workspace skill discovery and activation."""
+
 import http_mock
 
 from yairun_cli.client import GeminiClient
@@ -6,6 +8,7 @@ from yairun_cli.skills import SkillManager
 
 def test_skill_manager_discovery(tmp_path):
     # Setup .agents/sample-skill/SKILL.md
+    """Test skill manager discovery."""
     skill_dir = tmp_path / ".agents" / "sample-skill"
     skill_dir.mkdir(parents=True)
     skill_file = skill_dir / "SKILL.md"
@@ -35,6 +38,7 @@ def test_skill_manager_discovery(tmp_path):
 
 
 def test_skill_manager_reload(tmp_path):
+    """Test skill manager reload."""
     manager = SkillManager(workspace_root=str(tmp_path))
     assert len(manager.list_skills()) == 0
 
@@ -51,6 +55,7 @@ def test_skill_manager_reload(tmp_path):
 
 
 def test_function_calling_activate_skill(tmp_path):
+    """Test function calling activate skill."""
     skill_dir = tmp_path / ".agents" / "expert-skill"
     skill_dir.mkdir(parents=True)
     (skill_dir / "SKILL.md").write_text("Expert skill instructions.", encoding="utf-8")
@@ -58,6 +63,7 @@ def test_function_calling_activate_skill(tmp_path):
     calls = 0
 
     def mock_handler(request: http_mock.Request) -> http_mock.Response:
+        """Return a mocked HTTP response for the request."""
         nonlocal calls
         calls += 1
         if calls == 1:
@@ -107,6 +113,7 @@ def test_function_calling_activate_skill(tmp_path):
 
 
 def test_cli_skills_commands(monkeypatch, capsys, tmp_path):
+    """Test cli skills commands."""
     skill_dir = tmp_path / ".agents" / "cli-skill"
     skill_dir.mkdir(parents=True)
     (skill_dir / "SKILL.md").write_text("CLI skill instructions.", encoding="utf-8")
@@ -125,19 +132,25 @@ def test_cli_skills_commands(monkeypatch, capsys, tmp_path):
     monkeypatch.setenv("GEMINI_API_KEY", "fake-key")
 
     class MockGeminiClient:
+        """Minimal Gemini client double for CLI tests."""
+
         def __init__(self, *args, **kwargs):
+            """Initialize the test double."""
             self.history = []
             from yairun_cli.skills import SkillManager
 
             self.skill_manager = SkillManager(workspace_root=str(tmp_path))
 
         def chat(self, prompt, system_instruction=None, temperature=0.7):
+            """Return a deterministic chat response."""
             return f"Echo: {prompt}"
 
         def __enter__(self):
+            """Return the test double as a context manager."""
             return self
 
         def __exit__(self, *args):
+            """Leave the test double context manager."""
             pass
 
     monkeypatch.setattr("yairun_cli.cli.GeminiClient", MockGeminiClient)
@@ -154,6 +167,7 @@ def test_cli_skills_commands(monkeypatch, capsys, tmp_path):
 
 
 def test_code_validation_skill():
+    """Test code validation skill."""
     manager = SkillManager()
     skill = manager.get_skill("code-validation")
     assert skill is not None

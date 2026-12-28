@@ -1,3 +1,5 @@
+"""Tests for workspace agent discovery and activation."""
+
 import http_mock
 
 from yairun_cli.agents import AgentManager
@@ -6,6 +8,7 @@ from yairun_cli.client import GeminiClient
 
 def test_agent_manager_discovery(tmp_path):
     # Setup .agents/agents/test-agent.md
+    """Test agent manager discovery."""
     agent_dir = tmp_path / ".agents" / "agents"
     agent_dir.mkdir(parents=True)
     agent_file = agent_dir / "test-agent.md"
@@ -35,6 +38,7 @@ def test_agent_manager_discovery(tmp_path):
 
 
 def test_agent_manager_name_variants(tmp_path):
+    """Test agent manager name variants."""
     agent_dir = tmp_path / ".agents" / "agents"
     agent_dir.mkdir(parents=True)
     (agent_dir / "complex-agent-name.md").write_text(
@@ -51,6 +55,7 @@ def test_agent_manager_name_variants(tmp_path):
 
 
 def test_gemini_client_agent_integration(tmp_path):
+    """Test gemini client agent integration."""
     agent_dir = tmp_path / ".agents" / "agents"
     agent_dir.mkdir(parents=True)
     (agent_dir / "expert-agent.md").write_text(
@@ -60,6 +65,7 @@ def test_gemini_client_agent_integration(tmp_path):
     calls = 0
 
     def mock_handler(request: http_mock.Request) -> http_mock.Response:
+        """Return a mocked HTTP response for the request."""
         nonlocal calls
         calls += 1
         if calls == 1:
@@ -112,6 +118,7 @@ def test_gemini_client_agent_integration(tmp_path):
 
 
 def test_global_agent_instructions_loading(tmp_path):
+    """Test global agent instructions loading."""
     agents_dir = tmp_path / ".agents"
     agents_dir.mkdir(parents=True)
     agent_md = agents_dir / "AGENTS.md"

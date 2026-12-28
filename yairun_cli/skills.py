@@ -1,9 +1,13 @@
+"""Discover and activate workspace-defined skills."""
+
 import os
 from dataclasses import dataclass
 
 
 @dataclass
 class Skill:
+    """Describe a skill loaded from a workspace SKILL.md file."""
+
     name: str
     description: str
     path: str
@@ -20,6 +24,7 @@ class SkillManager:
         workspace_root: str | None = None,
         skill_dirs: list[str] | None = None,
     ):
+        """Initialize a skill manager and discover available skills."""
         self.workspace_root = os.path.abspath(workspace_root or os.getcwd())
         self.skill_dirs = skill_dirs or [".agents", ".agents/skills", "skills"]
         self.skills: dict[str, Skill] = {}
@@ -60,11 +65,13 @@ class SkillManager:
         return self.skills
 
     def _register_skill(self, skill: Skill):
+        """Register name variants that can be used to retrieve a skill."""
         self.skills[skill.name] = skill
         self.skills[skill.name.replace(" ", "-")] = skill
         self.skills[skill.name.replace("-", " ")] = skill
 
     def _load_skill_file(self, name: str, file_path: str) -> Skill | None:
+        """Parse skill metadata and instructions from a Markdown file."""
         try:
             with open(file_path, "r", encoding="utf-8") as f:
                 content = f.read()
@@ -116,6 +123,7 @@ class SkillManager:
             return None
 
     def list_skills(self) -> list[Skill]:
+        """Return each discovered skill once in display form."""
         seen = set()
         unique = []
         for s in self.skills.values():
@@ -125,6 +133,7 @@ class SkillManager:
         return unique
 
     def get_skill(self, name: str) -> Skill | None:
+        """Find a skill by its name or a space/dash variant."""
         skill = self.skills.get(name)
         if not skill:
             skill = self.skills.get(name.replace("-", " "))
@@ -133,12 +142,14 @@ class SkillManager:
         return skill
 
     def activate_skill(self, name: str) -> Skill | None:
+        """Activate a skill for inclusion in system instructions."""
         skill = self.get_skill(name)
         if skill:
             self.active_skills[skill.name] = skill
         return skill
 
     def get_activated_instructions(self) -> str:
+        """Render instructions for all currently activated skills."""
         if not self.active_skills:
             return ""
         blocks = []

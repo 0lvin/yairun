@@ -1,9 +1,13 @@
+"""Discover and activate workspace-defined AI agent instructions."""
+
 import os
 from dataclasses import dataclass
 
 
 @dataclass
 class Agent:
+    """Describe an agent loaded from a workspace Markdown file."""
+
     name: str
     description: str
     path: str
@@ -22,6 +26,7 @@ class AgentManager:
         workspace_root: str | None = None,
         agent_dirs: list[str] | None = None,
     ):
+        """Initialize an agent manager and discover available agents."""
         self.workspace_root = os.path.abspath(workspace_root or os.getcwd())
         self.agent_dirs = agent_dirs or [".agents/agents", "agents"]
         self.agents: dict[str, Agent] = {}
@@ -60,11 +65,13 @@ class AgentManager:
         return self.agents
 
     def _register_agent(self, agent: Agent):
+        """Register name variants that can be used to retrieve an agent."""
         self.agents[agent.name] = agent
         self.agents[agent.name.replace(" ", "-")] = agent
         self.agents[agent.name.replace("-", " ")] = agent
 
     def _load_agent_file(self, name: str, file_path: str) -> Agent | None:
+        """Parse an agent definition from a Markdown file."""
         try:
             with open(file_path, "r", encoding="utf-8") as f:
                 content = f.read()
@@ -114,6 +121,7 @@ class AgentManager:
             return None
 
     def list_agents(self) -> list[Agent]:
+        """Return each discovered agent once in display form."""
         seen = set()
         unique = []
         for a in self.agents.values():
@@ -123,6 +131,7 @@ class AgentManager:
         return unique
 
     def get_agent(self, name: str) -> Agent | None:
+        """Find an agent by its name or a space/dash variant."""
         agent = self.agents.get(name)
         if not agent:
             agent = self.agents.get(name.replace("-", " "))
@@ -131,12 +140,14 @@ class AgentManager:
         return agent
 
     def activate_agent(self, name: str) -> Agent | None:
+        """Activate an agent for inclusion in system instructions."""
         agent = self.get_agent(name)
         if agent:
             self.active_agents[agent.name] = agent
         return agent
 
     def get_activated_instructions(self) -> str:
+        """Render instructions for all currently activated agents."""
         if not self.active_agents:
             return ""
         blocks = []

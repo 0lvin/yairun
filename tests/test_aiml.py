@@ -1,3 +1,5 @@
+"""Tests for the standard-library AIML interpreter."""
+
 import hashlib
 import os
 import xml.etree.ElementTree as ET
@@ -11,6 +13,7 @@ from yairun_cli.aiml import AIMLManager
 
 
 def test_aiml_manager_discovery_and_respond(tmp_path):
+    """Test aiml manager discovery and respond."""
     aiml_dir = tmp_path / ".agents" / "aiml"
     aiml_dir.mkdir(parents=True, exist_ok=True)
 
@@ -47,6 +50,7 @@ def test_aiml_manager_discovery_and_respond(tmp_path):
 
 
 def test_gemini_client_aiml_hit_and_fallback(tmp_path):
+    """Test gemini client aiml hit and fallback."""
     aiml_dir = tmp_path / ".agents" / "aiml"
     aiml_dir.mkdir(parents=True, exist_ok=True)
 
@@ -64,6 +68,7 @@ def test_gemini_client_aiml_hit_and_fallback(tmp_path):
     )
 
     def mock_handler(request: http_mock.Request) -> http_mock.Response:
+        """Return a mocked HTTP response for the request."""
         response_data = {
             "candidates": [
                 {"content": {"parts": [{"text": "Gemini fallback response"}]}}
@@ -95,6 +100,7 @@ def test_gemini_client_aiml_hit_and_fallback(tmp_path):
 
 
 def make_manager(tmp_path, categories):
+    """Create an AIML manager populated from the supplied categories."""
     aiml_dir = tmp_path / ".agents" / "aiml"
     aiml_dir.mkdir(parents=True)
     (aiml_dir / "rules.aiml").write_text(
@@ -104,6 +110,7 @@ def make_manager(tmp_path, categories):
 
 
 def test_pattern_priority_wildcards_and_normalization(tmp_path):
+    """Test pattern priority wildcards and normalization."""
     manager = make_manager(
         tmp_path,
         """
@@ -125,6 +132,7 @@ def test_pattern_priority_wildcards_and_normalization(tmp_path):
 
 
 def test_context_predicates_conditions_and_history(tmp_path):
+    """Test context predicates conditions and history."""
     manager = make_manager(
         tmp_path,
         """
@@ -151,6 +159,7 @@ def test_context_predicates_conditions_and_history(tmp_path):
 
 
 def test_reductions_template_processing_and_inline_learning(tmp_path):
+    """Test reductions template processing and inline learning."""
     manager = make_manager(
         tmp_path,
         """
@@ -174,6 +183,7 @@ def test_reductions_template_processing_and_inline_learning(tmp_path):
 
 
 def test_context_wildcards_and_history_extensions(tmp_path):
+    """Test context wildcards and history extensions."""
     manager = make_manager(
         tmp_path,
         """
@@ -194,6 +204,7 @@ def test_context_wildcards_and_history_extensions(tmp_path):
 
 
 def test_loading_errors_and_unsupported_elements_are_visible(tmp_path, caplog):
+    """Test loading errors and unsupported elements are visible."""
     manager = make_manager(
         tmp_path,
         "<category><pattern>BAD</pattern><template><unknown/></template></category>",
@@ -210,6 +221,7 @@ def test_loading_errors_and_unsupported_elements_are_visible(tmp_path, caplog):
 
 
 def test_missing_capture_is_reported_without_breaking_response(tmp_path, caplog):
+    """Test missing capture is reported without breaking response."""
     manager = make_manager(
         tmp_path,
         "<category><pattern>HELLO</pattern><template>Hello <star/>!</template></category>",
@@ -219,6 +231,7 @@ def test_missing_capture_is_reported_without_breaking_response(tmp_path, caplog)
 
 
 def test_bundled_corpus_structure_and_real_rule():
+    """Test bundled corpus structure and real rule."""
     root = Path(__file__).resolve().parents[1]
     directory = root / ".agents" / "aiml"
     digests = {}
