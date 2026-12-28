@@ -80,7 +80,7 @@ _SUBSTITUTIONS = {
 def _words(text: str, *, pattern: bool = False) -> list[str]:
     """Apply AIML pattern-fitting normalization, retaining pattern wildcards."""
     return "".join(
-        char.upper() if char.isalnum() else char if pattern and char in "*_" else " "
+        char.upper() if char.isalnum() else char if pattern and char in "*_#^$" else " "
         for char in text
     ).split()
 
@@ -124,6 +124,7 @@ class AIMLManager:
         self._size = 0
         self._predicates: dict[str, str] = {}
         self._inputs: list[list[str]] = []
+        self._input_sentences: list[str] = []
         self._outputs: list[list[str]] = []
         self._current_output: list[str] = []
         self._that = ""
@@ -185,7 +186,13 @@ class AIMLManager:
     ) -> None:
         """Add one validated category to the pattern matching trie."""
         tags = [child.tag for child in category]
-        if tags not in (["pattern", "template"], ["pattern", "that", "template"]):
+        allowed = (
+            ["pattern", "template"],
+            ["pattern", "that", "template"],
+            ["pattern", "topic", "template"],
+            ["pattern", "that", "topic", "template"],
+        )
+        if tags not in allowed:
             logger.warning("Invalid AIML category in %s: %s", source, tags)
             return
         pattern = category.find("pattern")
@@ -202,13 +209,23 @@ class AIMLManager:
                 (self.bot_predicates.get(child.get("name", ""), ""), child.tail or "")
             )
         pattern_words = _words("".join(pattern_parts), pattern=True)
+        if pattern_words and all(w in {"*", "_", "#", "^"} for w in pattern_words):
+            logger.warning(
+                "Found default/fallback AIML rule with pattern '%s' in %s that will be called as default when no other patterns match",
+                pattern.text or "",
+                source,
+            )
         that = category.find("that")
         that_words = (
             _words("".join(that.itertext()), pattern=True)
             if that is not None
             else ["*"]
         )
-        topic_words = _words(topic, pattern=True)
+        category_topic = category.find("topic")
+        topic_words = _words(
+            "".join(category_topic.itertext()) if category_topic is not None else topic,
+            pattern=True,
+        )
         if not pattern_words or not that_words or not topic_words:
             logger.warning("Empty AIML match path in %s", source)
             return
@@ -250,19 +267,34 @@ class AIMLManager:
                 return (node.template, captures) if node.template is not None else None
             word = words[pos]
             if word in _SEPARATORS:
+                for key in ("#", "^"):
+                    child = node.children.get(key)
+                    if child is not None:
+                        groups = [group.copy() for group in captures]
+                        groups[section].append(self.bot_predicates.get("nullstar", ""))
+                        match = walk(child, pos, section, groups)
+                        if match:
+                            return match
                 child = node.children.get(word)
                 return walk(child, pos + 1, section + 1, captures) if child else None
-            keys = ("_", word, "*") if word not in {"_", "*"} else ("_", "*")
+            priority = f"${word}"
+            keys = (priority, "#", "_", word, "^", "*")
             for key in keys:
                 child = node.children.get(key)
                 if child is None:
                     continue
-                if key not in {"_", "*"}:
+                if key not in {"#", "_", "^", "*"}:
                     match = walk(child, pos + 1, section, captures)
                     if match:
                         return match
                     continue
                 end = pos
+                if key in {"#", "^"}:
+                    groups = [group.copy() for group in captures]
+                    groups[section].append(self.bot_predicates.get("nullstar", ""))
+                    match = walk(child, end, section, groups)
+                    if match:
+                        return match
                 while end < len(words) and words[end] not in _SEPARATORS:
                     end += 1
                     groups = [group.copy() for group in captures]
@@ -288,6 +320,7 @@ class AIMLManager:
         self._inputs.insert(0, sentences)
         self._current_output = []
         for sentence in sentences:
+            self._input_sentences.insert(0, sentence)
             response = self._respond_sentence(sentence, 0)
             if response:
                 self._current_output.append(response)
@@ -421,19 +454,17 @@ class AIMLManager:
                 lambda m: _SUBSTITUTIONS[tag].get(m.group().upper(), m.group()),
                 value,
             )
-        if tag in {"input", "request"}:
-            if tag == "request":
-                return self._history(
-                    element, [[" ".join(turn)] for turn in self._inputs]
-                )
-            return self._history(element, self._inputs)
-        if tag in {"that", "response"}:
+        if tag == "input":
+            return self._single_history(element, self._input_sentences)
+        if tag == "request":
+            return self._history(element, [[" ".join(turn)] for turn in self._inputs])
+        if tag == "that":
+            return self._that_history(element)
+        if tag == "response":
             outputs = (
                 [self._current_output] if self._current_output else []
             ) + self._outputs
-            if tag == "response":
-                outputs = [[" ".join(turn)] for turn in outputs]
-            return self._history(element, outputs)
+            return self._history(element, [[" ".join(turn)] for turn in outputs])
         if tag == "size":
             return str(self._size)
         if tag == "id":
@@ -457,6 +488,36 @@ class AIMLManager:
             body = contents()
             return f"<{tag}{attrs}>{body}</{tag}>" if body else f"<{tag}{attrs}/>"
         raise ValueError(f"Unsupported AIML element <{tag}>")
+
+    @staticmethod
+    def _single_history(element: ET.Element, entries: list[str]) -> str:
+        """Resolve a one-based sentence history index."""
+        index = int(element.get("index", "1"))
+        if index < 1:
+            raise ValueError(f"Invalid AIML history index: {element.get('index')}")
+        return entries[index - 1] if index <= len(entries) else ""
+
+    def _that_history(self, element: ET.Element) -> str:
+        """Resolve AIML 2.0 response and sentence coordinates for that."""
+        index = element.get("index", "1").split(",")
+        if len(index) > 2:
+            raise ValueError(f"Invalid AIML history index: {element.get('index')}")
+        turn = int(index[0])
+        sentence = int(index[1]) if len(index) == 2 and index[1] != "*" else 1
+        if turn < 1 or sentence < 1:
+            raise ValueError(f"Invalid AIML history index: {element.get('index')}")
+        responses = (
+            [self._current_output] if self._current_output else []
+        ) + self._outputs
+        if turn > len(responses):
+            return ""
+        output = responses[turn - 1]
+        sentences = [
+            part for value in reversed(output) for part in reversed(_sentences(value))
+        ]
+        if index[-1] == "*":
+            return " ".join(reversed(sentences))
+        return sentences[sentence - 1] if sentence <= len(sentences) else ""
 
     def _condition_matches(self, name: str, pattern: str) -> bool:
         """Return whether a predicate matches an AIML wildcard pattern."""

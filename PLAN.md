@@ -1,54 +1,42 @@
 # Minimal Python Gemini Client Plan & Agentic Roadmap
 
 ## 1. Project Structure & Setup
-Create a lightweight Python package structure:
+Current package structure:
 ```
-gemini-client-py/
+yairun/
 ├── pyproject.toml         # Project metadata & dependencies (pytest)
 ├── PLAN.md                # This architectural plan & agentic roadmap
 ├── README.md              # Usage instructions & setup guide
-├── gemini_client/
+├── yairun_cli/
 │   ├── __init__.py        # Package exports
 │   ├── client.py          # Core Gemini API client using urllib
-│   ├── agent.py           # Multi-step agent loop & tool orchestrator (Roadmap)
-│   ├── tools.py           # Function calling / tool definitions (Roadmap)
-│   ├── skills.py          # Skill loading & execution framework (Roadmap)
+│   ├── agents.py          # Agent profile discovery and activation
+│   ├── aiml.py            # AIML interpreter
+│   ├── skills.py          # Skill discovery and activation
 │   └── cli.py             # Command-line interface using argparse
 └── tests/
-    └── test_client.py     # Unit tests using a mock transport / pytest
+    └── test_*.py          # Client, CLI, skill, agent, and AIML tests
 ```
 
 ---
 
-## 2. Core Components (Implemented)
+## 2. Core Components
 
 ### A. Dependencies (`pyproject.toml`)
-- **Runtime:** Python standard library (`urllib`)
+- **Runtime:** Python standard library (`urllib`); keep runtime dependencies minimal.
 - **Development/Testing:** `pytest >= 7.0.0`
 
-### B. Core API Client (`gemini_client/client.py`)
+### B. Core API Client (`yairun_cli/client.py`) (Partially implemented)
 - **Authentication:** Retrieve API key from environment variables (`GEMINI_API_KEY` or `GOOGLE_API_KEY`).
 - **Endpoint Structure:** `POST /models/{model}:generateContent?key={api_key}`
 - **Client Features:**
   - `GeminiClient` class wrapping Python's standard-library HTTP client.
-  - `@` file mention parsing (`@filename`) with workspace security boundary enforcement.
+  - `@` file mention parsing (`@filename` and line ranges); containment checks need strengthening as described below.
   - Rate-limit retry handling (429 / `RESOURCE_EXHAUSTED`) with `Retry-After` header extraction, `retryDelay` parsing, and exponential backoff fallback.
 
-### C. CLI Interface (`gemini_client/cli.py`)
-- `argparse` entry point supporting prompt execution, temperature, model selection, system instructions, and additional functionality of printing usage metadata on exit (including `usageMetadata` token statistics such as `promptTokenCount`, `candidatesTokenCount`, `totalTokenCount`, and `promptTokensDetails` with modality and token counts, e.g.:
-  ```json
-  "usageMetadata": {
-      "promptTokenCount": 1104,
-      "candidatesTokenCount": 1629,
-      "totalTokenCount": 2733,
-      "promptTokensDetails": [
-        {
-          "modality": "TEXT",
-          "tokenCount": 1104
-        }
-      ]
-  }
-  ```).
+### C. CLI Interface (`yairun_cli/cli.py`) (Partially implemented)
+- **Implemented:** `argparse` entry point, interactive conversation, model, temperature, system instruction, thinking and logging options.
+- **Planned:** Capture and display API usage metadata on exit, including token counts and modality details when returned.
 
 ### D. Testing (`tests/test_client.py`)
 - Unit tests using an injected mock transport covering success, errors, file mentions, security traversal, and rate-limit retries.
@@ -59,15 +47,17 @@ gemini-client-py/
 
 To evolve the client into an autonomous agent capable of multi-step execution, tool invocation, and skill loading, the following roadmap components are required:
 
-### A. Function Calling & Tool Use (`gemini_client/tools.py`)
-- **Tool Registry:** Define decorators (`@tool`) to register Python functions as executable tools for the Gemini model.
-- **Schema Generation:** Automatically generate JSON schemas from Python function signatures and docstrings.
-- **Payload Integration:** Pass `tools` and `tool_config` parameters in the Gemini `generateContent` API request payload.
+### A. Function Calling & Tool Use (`yairun_cli/client.py`) (Partially implemented)
+- **Implemented:** Static tool declarations are sent in the Gemini payload; local file, search, shell, script, skill, and agent functions are dispatched by name.
+- **Planned:** Add a registry and schema generation from functions, configurable tool policies, and `tool_config` support.
+- **Planned:** Add `/tools` and `/tools desc` commands to inspect available tools and descriptions.
+- **Planned:** Process every function call in a model response and return a corresponding result for each, preserving API-required message and signature metadata.
 
-### B. Multi-Turn Conversation History & State (`gemini_client/client.py` enhancement)
-- **Chat Session Management:** Add `ChatSession` class maintaining message history (`contents` array of alternating user/model turns) across multiple interaction rounds.
+### B. Multi-Turn Conversation History & State (`yairun_cli/client.py`) (Partially implemented)
+- **Implemented:** `GeminiClient.chat` retains conversation history; `/clear` resets it and `/compress` manually summarizes it.
+- **Planned:** Automatic compaction to save context and tokens; consider a separate `ChatSession` abstraction if needed.
 
-### C. Agent Loop Orchestration (`yairun_cli/client.py`) (Implemented)
+### C. Agent Loop Orchestration (`yairun_cli/client.py`) (Partially implemented)
 - **ReAct / Plan-Act-Observe Loop:** Implement an agent runner that:
   1. Sends prompt + available tools to Gemini.
   2. Receives model response (text or function call requests).
@@ -75,15 +65,19 @@ To evolve the client into an autonomous agent capable of multi-step execution, t
   4. Feeds tool execution results back into the conversation context.
   5. Repeats until a final text answer is reached.
 
-### D. Skill Loading & Execution Framework (`gemini_client/skills.py`)
-- **Skill Discovery & Registry:** Scan designated skill directories (e.g., `.agents/`, workspace `skills/`, or user config paths) for `SKILL.md` instruction files following the format defined in [agentskills.io specification](https://raw.githubusercontent.com/agentskills/agentskills/refs/heads/main/docs/client-implementation/adding-skills-support.mdx).
-- **Skill Activation Tool (`activate_skill`):** Provide an `activate_skill` tool function exposed to the model, allowing dynamic discovery and activation of specialized skills by name.
-- **Instruction & Resource Injection:** Dynamically parse `SKILL.md` files upon activation, wrapping instructions in `<activated_skill>` tags and injecting them into the model's system instructions or conversation context.
-- **Skill Script Execution:** Support running skill-specific scripts or helper utilities defined within activated skills securely inside the workspace sandbox.
+### D. Skill Loading & Execution Framework (`yairun_cli/skills.py`) (Partially implemented)
+- **Implemented:** Discover workspace `SKILL.md` files, list/reload/show/activate them through `/skills`, advertise metadata to the model, and register an `activate_skill` tool. Activated content is included when a subsequent chat builds its system instruction. A generic script tool exists but is not sandboxed.
+- **Planned — same-turn activation:** Make activated instructions available to the model immediately in the current tool loop, for both skills and agent profiles.
+- **Planned — format compatibility:** Parse YAML frontmatter correctly, including multiline and nested values; validate required fields and naming constraints against the [Agent Skills specification](https://agentskills.io/specification). Report malformed or unreadable files rather than silently ignoring them.
+- **Planned — resources:** Expose the skill's root path on activation so relative references, assets, and scripts can be located. Apply tool permissions and containment controls before accessing or executing resources.
+- **Planned — lifecycle and discovery:** Refresh or remove active definitions on reload, provide deactivation, define collision precedence, and consider user-level skills and enable/disable controls.
 
-### E. Sub-Agent Delegation & Orchestration (`yairun_cli/agents.py`) (Implemented)
-- **Specialized Expert Sub-Agents:** Define modular sub-agents (e.g., codebase investigator, generalist, test runner) with targeted capabilities following the [dotagentsprotocol.com](https://dotagentsprotocol.com) specification.
-- **Delegation Protocol:** Enable the orchestrator agent to delegate focused sub-tasks or complex investigations to sub-agents, consolidating execution histories and returning structured reports via `activate_agent`.
+### E. Sub-Agent Delegation & Orchestration (`yairun_cli/agents.py`) (Partially implemented)
+- **Implemented:** Discover workspace Markdown agent profiles, expose `/agents` list/reload/show/activate commands and `activate_agent`, and append active profile instructions to the main session on subsequent instruction builds.
+- **Not yet delegation:** Activation does not start a separate task or context, enforce agent-specific tools or model settings, or return an agent result. Update documentation to call these session roles unless isolated delegation is implemented.
+- **Planned — delegation:** Run focused subtasks in isolated contexts with explicit task input, scoped tools and permissions, and structured results returned to the parent. Define model selection and execution limits.
+- **Planned — profile compatibility:** Define the supported subset of the draft [dotagentsprotocol.com](https://dotagentsprotocol.com) format, including `id`, `enabled`, optional `config.json`, and global/workspace precedence; validate and report unsupported or malformed settings.
+- **Planned — lifecycle:** Reconcile active profiles on reload and support deactivation; avoid accumulating conflicting roles unintentionally.
 
 ### F. Tasks (`yairun_cli/tasks.py`)
 - **Task Runner / Workflow Automation (`/tasks`):** Support definition, discovery, and execution of structured multi-step tasks or workflows (e.g., build, test, lint, deploy pipelines) within the workspace.
@@ -91,11 +85,10 @@ To evolve the client into an autonomous agent capable of multi-step execution, t
 ### G. Lifecycle & Event Hooks (`yairun_cli/hooks.py`)
 - **Lifecycle & Event Hooks (`/hooks`):** Implement hook mechanisms (pre-tool, post-tool, pre-agent, post-agent, session start/end) allowing custom Python scripts or actions to intercept, validate, or modify agent executions and tool calls.
 
-### H. AIML (ALICE) Integration & Model Thought Verification (`gemini_client/aiml.py` & `.agents/aiml/*.aiml`)
-- **AIML Parser / Engine & Initial Response Fallback:** Integrate an AIML (Artificial Intelligence Markup Language / ALICE) parser or engine to load and process AIML bot files located in `.agents/aiml/*.aiml`, serving as deterministic initial responses or pattern-matched defaults before LLM engagement.
-- **Hybrid Conversation & Fallback:** Integrate AIML pattern matching alongside Gemini LLM generation, allowing deterministic AIML responses for patterned intents or fallback handling.
-- **AIML Tool / Skill:** Expose AIML bot querying as a tool or skill to the Gemini agent or CLI interface.
-- **Model Thought & Reasoning Verification:** Ensure model internal thought processes, reasoning blocks, and chain-of-thought outputs are properly captured, validated, and unsilenced in logging or display modes.
+### H. AIML (ALICE) Integration & Model Thought Verification (`yairun_cli/aiml.py` & `.agents/aiml/*.aiml`) (Partially implemented)
+- **Implemented:** A standard-library AIML interpreter loads workspace files and tries pattern matching before Gemini, falling back when no response is produced. Its supported subset and limitations are documented in the README.
+- **Implemented:** Optional model thought display and thinking-level configuration.
+- **Planned:** Expose AIML querying as a tool or skill; evaluate additional thought handling where supported.
 
 ### I. Advanced Unified AI CLI Capabilities
 - **Model Provider Agnosticism & Multi-Backend Routing (`yairun_cli/providers.py`):** Abstract LLM backends to support interchangeable providers (OpenAI, Anthropic Claude, Groq, Mistral, Ollama / Local LLMs) alongside Gemini.
@@ -106,14 +99,19 @@ To evolve the client into an autonomous agent capable of multi-step execution, t
 - **Model Context Protocol (MCP) Client & Server Support (`yairun_cli/mcp.py`):** Integrate MCP support to dynamically connect with external MCP servers (databases, GitHub, Slack) for standardized tool discovery.
 - **Dynamic Tool Limiting & Relevance Detection (`yairun_cli/tools.py`):** Intelligent filtering and scoping of tools passed to the model based on semantic request detection rather than providing the entire tool registry at once.
 - **Session Persistence, Export & Checkpointing (`yairun_cli/sessions.py`):** Save, load, resume, and export interactive conversation histories and session transcripts (`--resume`).
-- **Interactive UI / TUI & Streaming (`yairun_cli/tui.py`):** Real-time token streaming (`streamGenerateContent`), Rich terminal syntax highlighting, and spinners during tool execution.
+- **Interactive UI / TUI & Streaming (`yairun_cli/tui.py`):** Real-time token streaming (`streamGenerateContent`) and Rich terminal syntax highlighting.
 - **Interactive Prompt Input & Cursor Movement (`yairun_cli/cli.py`):** Support for advanced prompt input with cursor movement, line editing, and history navigation.
-- **Shell Command Progress Bar & Debug Logging (`yairun_cli/client.py`):** Execution of shell commands (`run_shell_command`) displaying a progress bar/spinner instead of raw output, with full command output written to `logging.debug`.
+- **Shell Command Progress Bar & Debug Logging (`yairun_cli/client.py`) (Implemented):** `run_shell_command` displays a spinner and writes captured output to `logging.debug`. Execution safety and timeout controls remain planned below.
 - **Configuration Management & Profiles (`yairun_cli/config.py`):** Global and project-level configuration (`~/.yairun/config.yaml`, `.yairun.yaml`) for default models, profiles, and settings.
-- **Security, Sandboxing & Permission Prompts (`yairun_cli/security.py`):** Interactive confirmation prompts (`[y/N]`) for high-impact tools and strict path boundary enforcement.
+- **Security, Sandboxing & Permission Prompts (`yairun_cli/security.py`) (Planned):** Require explicit approval or configured policy for high-impact tools and skill activation; define non-interactive behavior. Enforce workspace boundaries using resolved paths and component-aware containment, including symlinks, for file tools and mentions. Shell commands are currently unrestricted: provide appropriate sandboxing or clearly communicate their host access, and add timeout/cancellation and output limits.
 - **Plugin Ecosystem & Extension Manager (`yairun_cli/plugins.py`):** Dynamic loading and installation of community plugins and custom tool packages.
 
-### Other usability improvemets:
-- auto compact conversation to save space and tockens
-- syntax tree withput comments compare,
-- remove external libs usage.
+### K. Other Usability Improvements
+- **Syntax Tree Comparison:** Compare syntax trees without comments.
+
+## 4. Verification Priorities
+
+1. Cover same-turn skill and agent activation with mocked requests, including resource paths.
+2. Cover multiple tool calls, errors, approval decisions, timeouts, path-prefix collisions, and symlink escapes.
+3. Cover valid and invalid skill/agent formats, duplicate precedence, and reload/deactivation of active definitions.
+4. If delegation is implemented, verify context isolation, tool restrictions, task completion, and structured results.
