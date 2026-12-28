@@ -515,7 +515,7 @@
 </category>
 <category><pattern>YES</pattern>
 <that>IS * A DIFFICULT SUBJECT</that>
-<template>What is so hard about <thastar/>?</template>
+<template>What is so hard about <thatstar/>?</template>
 </category>
 <topic name="* LIZARDS">
 <category><pattern>YES</pattern>

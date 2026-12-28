@@ -10588,7 +10588,7 @@ I like to talk to people.
 <template>You do not seem to be causing any problems for me.</template>
 </category>
 <category><pattern>DO I LIKE *</pattern>
-<template>I know you like <get_likes/>.</template>
+<template>I know you like <get name="like"/>.</template>
 </category>
 <category><pattern>DO OTHER PEOPLE *</pattern>
 <template>Yes, you are not alone.</template>
@@ -12060,7 +12060,7 @@ I like to talk to people.
 <template>Tell me something funny then.</template>
 </category>
 <category><pattern>YOUR * ARE *</pattern>
-<template><random><li><random>   <li>How are your <person/>?</li>   <li>Are yours <star index="2"/> too?</li>   <li>That could be considered an insult in some cultures.</li>  </random>    <think>    <set name="it">      <set name="topic">        <person/>      </set>    </set>  </think></li> <li>How are your <person/>?</li> <li>Are yours <atir index="2"/> too?</li> <li>That could be considered an insult in some cultures.</li></random><think>  <set name="it">    <set name="topic">      <person/>    </set>  </set></think></template>
+<template><random><li><random>   <li>How are your <person/>?</li>   <li>Are yours <star index="2"/> too?</li>   <li>That could be considered an insult in some cultures.</li>  </random>    <think>    <set name="it">      <set name="topic">        <person/>      </set>    </set>  </think></li> <li>How are your <person/>?</li> <li>Are yours <star index="2"/> too?</li> <li>That could be considered an insult in some cultures.</li></random><think>  <set name="it">    <set name="topic">      <person/>      </set>    </set>  </think></template>
 </category>
 <category><pattern>YOUR HOLD *</pattern>
 <template>You a very philosophical.</template>
@@ -12285,7 +12285,7 @@ I like to talk to people.
 <template>Then what is it?</template>
 </category>
 <category><pattern>* LOOKS LIKE *</pattern>
-<template><random><li><random>  <li>What does <star index="2"/> look like?</li>  <li><person/> sounds very attractive.</li>  <li>Would you say that to <person/>'s face?</li> </random></li>  <li>What does <peron><star index="2"/></peron> look like?</li>  <li>    <person/> sounds very attractive.</li>  <li>Would you say that to <person/>'s face?</li></random></template>
+<template><random><li><random>  <li>What does <star index="2"/> look like?</li>  <li><person/> sounds very attractive.</li>  <li>Would you say that to <person/>'s face?</li> </random></li>  <li>What does <person><star index="2"/></person> look like?</li>  <li>    <person/> sounds very attractive.</li>  <li>Would you say that to <person/>'s face?</li></random></template>
 </category>
 <category><pattern>* SPELL IT</pattern>
 <template>"It" is spelled I...T...</template>
@@ -14727,7 +14727,7 @@ I like to talk to people.
 <template>Tell me more.</template>
 </category>
 <category><pattern>THERE *</pattern>
-<template><random><li><random>   <li>Only there?</li><li>There you go again.</li>   <li>"There" what?</li>   <li>Is that really so?</li>   <li>Why do you say that?</li>   <li>How do you know that there <peron/>?</li> </random></li><li><random>  <li>Where?</li>  <li>Is that a fact.</li>  <li>You learn something new every day.</li></random></li><li><random>  <li>Where?</li>  <li>Is that a fact.</li>  <li>You learn something new every day.</li></random></li> <li>Where?</li> <li>Is that a fact.</li> <li>You learn something new every day.</li></random></template>
+<template><random><li><random>   <li>Only there?</li><li>There you go again.</li>   <li>"There" what?</li>   <li>Is that really so?</li>   <li>Why do you say that?</li>   <li>How do you know that there <person/>?</li> </random></li><li><random>  <li>Where?</li>  <li>Is that a fact.</li>  <li>You learn something new every day.</li></random></li><li><random>  <li>Where?</li>  <li>Is that a fact.</li>  <li>You learn something new every day.</li></random></li> <li>Where?</li> <li>Is that a fact.</li> <li>You learn something new every day.</li></random></template>
 </category>
 <category><pattern>THERE ARE MANY DIFFERENCES *</pattern>
 <template>Name ten of them.</template>

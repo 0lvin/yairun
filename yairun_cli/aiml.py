@@ -1,13 +1,104 @@
-import os
+"""A small, standard-library AIML interpreter for workspace rule files."""
 
-import aiml
+import copy
+import html
+import logging
+import os
+import random
+import re
+import xml.etree.ElementTree as ET
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+logger = logging.getLogger(__name__)
+
+_THAT = "<that>"
+_TOPIC = "<topic>"
+_SEPARATORS = {_THAT, _TOPIC}
+_HTML = {"a", "br", "em", "img", "li", "p", "ul"}
+_TEMPLATE_TAGS = {
+    "bot",
+    "condition",
+    "date",
+    "eval",
+    "formal",
+    "get",
+    "id",
+    "input",
+    "learn",
+    "li",
+    "lowercase",
+    "person",
+    "person2",
+    "gender",
+    "random",
+    "request",
+    "response",
+    "sentence",
+    "set",
+    "size",
+    "sr",
+    "srai",
+    "star",
+    "that",
+    "thatstar",
+    "think",
+    "topicstar",
+    "uppercase",
+} | _HTML
+_SUBSTITUTIONS = {
+    "person": {
+        "I": "he",
+        "ME": "him",
+        "MY": "his",
+        "MINE": "his",
+        "AM": "is",
+        "YOU": "he",
+        "YOUR": "his",
+    },
+    "person2": {
+        "I": "you",
+        "ME": "you",
+        "MY": "your",
+        "MINE": "yours",
+        "AM": "are",
+        "YOU": "me",
+        "YOUR": "my",
+        "YOURS": "mine",
+    },
+    "gender": {
+        "HE": "she",
+        "HIM": "her",
+        "HIS": "her",
+        "SHE": "he",
+        "HER": "him",
+        "HERS": "his",
+    },
+}
+
+
+def _words(text: str, *, pattern: bool = False) -> list[str]:
+    """Apply AIML pattern-fitting normalization, retaining pattern wildcards."""
+    return "".join(
+        char.upper() if char.isalnum() else char if pattern and char in "*_" else " "
+        for char in text
+    ).split()
+
+
+def _sentences(text: str) -> list[str]:
+    return [part.strip() for part in re.split(r"[.!?]+", text) if part.strip()]
+
+
+class _Node:
+    __slots__ = ("children", "template")
+
+    def __init__(self) -> None:
+        self.children: dict[str, _Node] = {}
+        self.template: ET.Element | None = None
 
 
 class AIMLManager:
-    """
-    Manages discovery, loading, and querying of AIML files from designated directories
-    (e.g. .agents/aiml) using the aiml package without storing cache as a brain file.
-    """
+    """Discover and process AIML rules, maintaining one conversation per manager."""
 
     def __init__(
         self,
@@ -15,48 +106,381 @@ class AIMLManager:
         aiml_dirs: list[str] | None = None,
     ):
         self.workspace_root = os.path.abspath(workspace_root or os.getcwd())
-        self.aiml_dirs = aiml_dirs or [".agents/aiml", "aiml"]
-        self.kernel = aiml.Kernel()
+        self.aiml_dirs = (
+            aiml_dirs if aiml_dirs is not None else [".agents/aiml", "aiml"]
+        )
         self.loaded_files: list[str] = []
+        self.bot_predicates = {"name": "Nameless"}
         self.reload()
 
     def reload(self) -> list[str]:
-        """
-        Discovers and learns all .aiml files from disk across designated AIML directories.
-        """
-        self.kernel = aiml.Kernel()
+        """Reload rules and reset conversation state."""
+        self._root = _Node()
+        self._size = 0
+        self._predicates: dict[str, str] = {}
+        self._inputs: list[list[str]] = []
+        self._outputs: list[list[str]] = []
+        self._current_output: list[str] = []
+        self._that = ""
         self.loaded_files.clear()
 
-        for d in self.aiml_dirs:
-            abs_dir = os.path.normpath(os.path.join(self.workspace_root, d))
-            if not os.path.exists(abs_dir) or not os.path.isdir(abs_dir):
+        for directory in self.aiml_dirs:
+            path = Path(self.workspace_root, directory)
+            if not path.exists():
                 continue
-
-            try:
-                for entry in sorted(os.listdir(abs_dir)):
-                    entry_path = os.path.join(abs_dir, entry)
-                    if os.path.isfile(entry_path) and entry.endswith(".aiml"):
-                        try:
-                            self.kernel.learn(entry_path)
-                            self.loaded_files.append(
-                                os.path.relpath(entry_path, self.workspace_root)
-                            )
-                        except Exception:
-                            pass
-            except Exception:
-                pass
-
+            if not path.is_dir():
+                logger.warning("AIML path is not a directory: %s", path)
+                continue
+            for file in sorted(path.glob("*.aiml")):
+                if not file.is_file():
+                    continue
+                try:
+                    root = ET.parse(file).getroot()
+                except (ET.ParseError, OSError) as exc:
+                    logger.error("Cannot load AIML file %s: %s", file, exc)
+                    continue
+                if root.tag != "aiml":
+                    logger.error("Invalid AIML root in %s: %s", file, root.tag)
+                    continue
+                self._load_document(root, str(file))
+                self.loaded_files.append(os.path.relpath(file, self.workspace_root))
         return self.loaded_files
 
+    def _load_document(self, root: ET.Element, source: str) -> None:
+        unsupported: set[str] = set()
+        for element in root:
+            if element.tag == "category":
+                self._add_category(element, "*", source, unsupported)
+            elif element.tag == "topic":
+                topic = element.get("name")
+                if not topic:
+                    logger.warning("AIML topic without a name in %s", source)
+                    continue
+                for category in element:
+                    if category.tag == "category":
+                        self._add_category(category, topic, source, unsupported)
+                    else:
+                        logger.warning(
+                            "Unexpected <%s> in AIML topic in %s", category.tag, source
+                        )
+            else:
+                logger.warning(
+                    "Unexpected <%s> in AIML root in %s", element.tag, source
+                )
+        if unsupported:
+            logger.warning(
+                "Unsupported AIML elements in %s: %s",
+                source,
+                ", ".join(sorted(unsupported)),
+            )
+
+    def _add_category(
+        self, category: ET.Element, topic: str, source: str, unsupported: set[str]
+    ) -> None:
+        tags = [child.tag for child in category]
+        if tags not in (["pattern", "template"], ["pattern", "that", "template"]):
+            logger.warning("Invalid AIML category in %s: %s", source, tags)
+            return
+        pattern = category.find("pattern")
+        template = category.find("template")
+        assert pattern is not None and template is not None
+        pattern_parts = [pattern.text or ""]
+        for child in pattern:
+            if child.tag != "bot" or not child.get("name"):
+                logger.warning(
+                    "Unsupported AIML pattern element <%s> in %s", child.tag, source
+                )
+                return
+            pattern_parts.extend(
+                (self.bot_predicates.get(child.get("name", ""), ""), child.tail or "")
+            )
+        pattern_words = _words("".join(pattern_parts), pattern=True)
+        that = category.find("that")
+        that_words = (
+            _words("".join(that.itertext()), pattern=True)
+            if that is not None
+            else ["*"]
+        )
+        topic_words = _words(topic, pattern=True)
+        if not pattern_words or not that_words or not topic_words:
+            logger.warning("Empty AIML match path in %s", source)
+            return
+        unsupported.update(
+            element.tag
+            for element in template.iter()
+            if element.tag != "template"
+            and element.tag not in _TEMPLATE_TAGS
+            and element.tag not in {"category", "pattern"}
+        )
+        node = self._root
+        for word in (*pattern_words, _THAT, *that_words, _TOPIC, *topic_words):
+            child = node.children.get(word)
+            if child is None:
+                child = _Node()
+                node.children[word] = child
+            node = child
+        if node.template is None:
+            self._size += 1
+        node.template = template
+
+    def _match(self, text: str) -> tuple[ET.Element, list[list[str]]] | None:
+        sources = (text, self._that, self._predicates.get("topic", ""))
+        matches = [list(re.finditer(r"[^\W_]+", source)) for source in sources]
+        if not matches[0]:
+            return None
+        tokens = [
+            [match.group().upper() for match in group] or ["*"] for group in matches
+        ]
+        words = [*tokens[0], _THAT, *tokens[1], _TOPIC, *tokens[2]]
+        offsets = (0, len(tokens[0]) + 1, len(tokens[0]) + len(tokens[1]) + 2)
+
+        def walk(
+            node: _Node, pos: int, section: int, captures: list[list[str]]
+        ) -> tuple[ET.Element, list[list[str]]] | None:
+            if pos == len(words):
+                return (node.template, captures) if node.template is not None else None
+            word = words[pos]
+            if word in _SEPARATORS:
+                child = node.children.get(word)
+                return walk(child, pos + 1, section + 1, captures) if child else None
+            keys = ("_", word, "*") if word not in {"_", "*"} else ("_", "*")
+            for key in keys:
+                child = node.children.get(key)
+                if child is None:
+                    continue
+                if key not in {"_", "*"}:
+                    match = walk(child, pos + 1, section, captures)
+                    if match:
+                        return match
+                    continue
+                end = pos
+                while end < len(words) and words[end] not in _SEPARATORS:
+                    end += 1
+                    groups = [group.copy() for group in captures]
+                    if matches[section]:
+                        start_match = matches[section][pos - offsets[section]]
+                        end_match = matches[section][end - offsets[section] - 1]
+                        value = sources[section][start_match.start() : end_match.end()]
+                    else:
+                        value = "*"
+                    groups[section].append(value)
+                    match = walk(child, end, section, groups)
+                    if match:
+                        return match
+            return None
+
+        return walk(self._root, 0, 0, [[], [], []])
+
     def respond(self, user_input: str) -> str:
-        """
-        Processes user input through the AIML kernel and returns the response string,
-        or an empty string if no exact response/match is found.
-        """
-        if not user_input:
+        """Return the rule response, or an empty string when no rule matches."""
+        sentences = _sentences(user_input)
+        if not sentences:
             return ""
-        try:
-            response = self.kernel.respond(user_input)
-            return response if response else ""
-        except Exception:
+        self._inputs.insert(0, sentences)
+        self._current_output = []
+        for sentence in sentences:
+            response = self._respond_sentence(sentence, 0)
+            if response:
+                self._current_output.append(response)
+                self._that = (
+                    _sentences(response)[-1] if _sentences(response) else response
+                )
+        result = " ".join(self._current_output)
+        self._outputs.insert(0, self._current_output)
+        self._current_output = []
+        return result
+
+    def _respond_sentence(self, text: str, depth: int) -> str:
+        if depth >= 64:
+            raise RuntimeError("AIML symbolic reduction exceeded 64 levels")
+        match = self._match(text)
+        if match is None:
             return ""
+        template, captures = match
+        return " ".join(self._render_contents(template, captures, depth).split())
+
+    def _render_contents(
+        self, element: ET.Element, captures: list[list[str]], depth: int
+    ) -> str:
+        parts = [element.text or ""]
+        for child in element:
+            parts.append(self._render(child, captures, depth))
+            parts.append(child.tail or "")
+        return "".join(parts)
+
+    @staticmethod
+    def _capture(element: ET.Element, values: list[str]) -> str:
+        index = int(element.get("index", "1"))
+        if index < 1:
+            raise ValueError(f"Invalid AIML <{element.tag}> index {index}")
+        if index > len(values):
+            logger.warning("AIML <%s> index %s is out of range", element.tag, index)
+            return ""
+        return values[index - 1]
+
+    @staticmethod
+    def _history(element: ET.Element, entries: list[list[str]]) -> str:
+        index = element.get("index", "1").split(",")
+        if len(index) > 2:
+            raise ValueError(f"Invalid AIML history index: {element.get('index')}")
+        turn = int(index[0])
+        sentence = index[1] if len(index) == 2 else "1"
+        sentence_number = int(sentence) if sentence != "*" else None
+        if turn < 1 or (sentence_number is not None and sentence_number < 1):
+            raise ValueError(f"Invalid AIML history index: {element.get('index')}")
+        if turn > len(entries):
+            return ""
+        if sentence_number is None:
+            return " ".join(entries[turn - 1])
+        if sentence_number > len(entries[turn - 1]):
+            return ""
+        return entries[turn - 1][sentence_number - 1]
+
+    def _render(
+        self, element: ET.Element, captures: list[list[str]], depth: int
+    ) -> str:
+        tag = element.tag
+
+        def contents() -> str:
+            return self._render_contents(element, captures, depth)
+
+        if tag in {"star", "thatstar", "topicstar"}:
+            return self._capture(
+                element, captures[{"star": 0, "thatstar": 1, "topicstar": 2}[tag]]
+            )
+        if tag in {"get", "bot"}:
+            name = element.attrib["name"]
+            return (self.bot_predicates if tag == "bot" else self._predicates).get(
+                name, ""
+            )
+        if tag == "set":
+            value = " ".join(contents().split())
+            self._predicates[element.attrib["name"]] = value
+            return value
+        if tag == "think":
+            contents()
+            return ""
+        if tag in {"srai", "sr"}:
+            value = contents() if tag == "srai" else self._capture(element, captures[0])
+            return self._respond_sentence(value, depth + 1)
+        if tag == "random":
+            choices = [child for child in element if child.tag == "li"]
+            if not choices:
+                raise ValueError("AIML <random> has no <li> choices")
+            return self._render_contents(random.choice(choices), captures, depth)
+        if tag == "condition":
+            name, value = element.get("name"), element.get("value")
+            if name is not None and value is not None:
+                return contents() if self._condition_matches(name, value) else ""
+            for child in element:
+                if child.tag != "li":
+                    raise ValueError(f"Unexpected <{child.tag}> in AIML <condition>")
+                child_value = child.get("value")
+                if child_value is None:
+                    return self._render_contents(child, captures, depth)
+                child_name = child.get("name", name)
+                if child_name is None:
+                    raise ValueError("AIML condition item has no predicate name")
+                if self._condition_matches(child_name, child_value):
+                    return self._render_contents(child, captures, depth)
+            return ""
+        if tag in {"uppercase", "lowercase", "formal", "sentence"}:
+            value = contents()
+            if tag == "uppercase":
+                return value.upper()
+            if tag == "lowercase":
+                return value.lower()
+            if tag == "formal":
+                return value.title()
+            return re.sub(
+                r"(^|\.\s*)(\w)", lambda m: m.group(1) + m.group(2).upper(), value
+            )
+        if tag in _SUBSTITUTIONS:
+            value = (
+                contents()
+                if list(element) or element.text
+                else self._capture(element, captures[0])
+            )
+            return re.sub(
+                r"\b\w+\b",
+                lambda m: _SUBSTITUTIONS[tag].get(m.group().upper(), m.group()),
+                value,
+            )
+        if tag in {"input", "request"}:
+            if tag == "request":
+                return self._history(
+                    element, [[" ".join(turn)] for turn in self._inputs]
+                )
+            return self._history(element, self._inputs)
+        if tag in {"that", "response"}:
+            outputs = (
+                [self._current_output] if self._current_output else []
+            ) + self._outputs
+            if tag == "response":
+                outputs = [[" ".join(turn)] for turn in outputs]
+            return self._history(element, outputs)
+        if tag == "size":
+            return str(self._size)
+        if tag == "id":
+            return "_global"
+        if tag == "date":
+            offset = element.get("timezone")
+            zone = timezone(timedelta(hours=float(offset))) if offset else None
+            if element.get("locale"):
+                logger.warning(
+                    "AIML date locale is not supported: %s", element.get("locale")
+                )
+            return datetime.now(zone).strftime(element.get("format", "%c"))
+        if tag == "learn":
+            self._learn(element, captures, depth)
+            return ""
+        if tag in _HTML:
+            attrs = "".join(
+                f' {name}="{html.escape(value, quote=True)}"'
+                for name, value in element.attrib.items()
+            )
+            body = contents()
+            return f"<{tag}{attrs}>{body}</{tag}>" if body else f"<{tag}{attrs}/>"
+        raise ValueError(f"Unsupported AIML element <{tag}>")
+
+    def _condition_matches(self, name: str, pattern: str) -> bool:
+        tokens = _words(pattern, pattern=True)
+        regex = r"\s+".join(
+            r".+" if token in {"*", "_"} else re.escape(token) for token in tokens
+        )
+        return bool(
+            regex
+            and re.fullmatch(regex, " ".join(_words(self._predicates.get(name, ""))))
+        )
+
+    def _learn(
+        self, element: ET.Element, captures: list[list[str]], depth: int
+    ) -> None:
+        if element.text and element.text.strip():
+            raise ValueError("AIML external-file <learn> is not supported")
+        for category in element:
+            if category.tag != "category":
+                raise ValueError(f"Unsupported <{category.tag}> in AIML <learn>")
+            learned = copy.deepcopy(category)
+            for parent in learned.iter():
+                for child in list(parent):
+                    if child.tag == "eval":
+                        value = self._render_contents(child, captures, depth)
+                        index = list(parent).index(child)
+                        if index:
+                            previous = parent[index - 1]
+                            previous.tail = (
+                                (previous.tail or "") + value + (child.tail or "")
+                            )
+                        else:
+                            parent.text = (
+                                (parent.text or "") + value + (child.tail or "")
+                            )
+                        parent.remove(child)
+            unsupported: set[str] = set()
+            self._add_category(learned, "*", "<learn>", unsupported)
+            if unsupported:
+                logger.warning(
+                    "Unsupported learned AIML elements: %s",
+                    ", ".join(sorted(unsupported)),
+                )

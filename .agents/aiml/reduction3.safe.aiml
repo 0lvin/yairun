@@ -6277,7 +6277,7 @@
 <template><srai>who is rachel</srai></template>
 </category>
 <category><pattern>DO YOU KNOW JACCO BIKKER</pattern>
-<template><srai>who is jacco <star /></srai></template>
+<template><srai>who is jacco bikker</srai></template>
 </category>
 <category><pattern>DO YOU KNOW MICK *</pattern>
 <template><srai>who is mick <star /></srai></template>

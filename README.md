@@ -51,6 +51,39 @@ yairun "Write a haiku about coding." --temperature 0.5
   - `/agents activate <name>` (or `use <name>`): Activate a sub-agent in the session context.
   - **Model Agent Activation:** The model can dynamically invoke `activate_agent` to delegate tasks to specialized sub-agents.
 
+### AIML responses
+
+The client loads `.aiml` files from `.agents/aiml/` and `aiml/` in filename order.
+The standard-library interpreter tries AIML before Gemini; an empty response
+falls back to Gemini. A wildcard rule, including `*`, counts as a match. Rules
+with the same normalized pattern, previous response, and topic are replaced by
+the last loaded rule. Reloading resets AIML conversation state.
+
+The interpreter supports pattern and context wildcards, predicates, topics,
+reductions, random and conditional responses, text transformations, history,
+and inline `learn`/`eval`. It also supports the corpus's date and HTML
+extensions. External-file learning is not supported. Unknown elements and
+malformed files are reported; attempting to execute an unknown element raises
+an error. Bot predicates default to empty except `name` (`Nameless`); they can
+be set on `client.aiml_manager.bot_predicates` before calling `reload()`.
+Date locales are not applied. The interpreter is corpus-oriented, not a full
+AIML 1.0.1 implementation.
+
+The bundled files have been checked for XML and category structure and for
+whole-file duplicates ignoring comments and formatting. No such duplicates
+were found. They are **not all valid AIML 1.0.1**: the corpus includes
+lowercase or punctuation in pattern expressions, six punctuation-only patterns,
+overlapping categories, and nonstandard extensions. The interpreter normalizes
+the usable expressions and reports categories with empty match paths. Invalid
+wildcard references produce a warning and an empty substitution.
+The audit found 434 nonconforming pattern expressions, 17 `that` expressions,
+and two category occurrences under a nonconforming topic. For example, see
+[biography.aiml](.agents/aiml/biography.aiml),
+[alice.aiml](.agents/aiml/alice.aiml), and
+[badanswer.aiml](.agents/aiml/badanswer.aiml). There are also 497 repeated
+raw pattern/`that`/topic keys; these are not necessarily duplicate files or
+equivalent responses.
+
 ## Testing
 
 Run tests with `pytest`:

@@ -1,6 +1,10 @@
+import hashlib
 import os
+import xml.etree.ElementTree as ET
+from pathlib import Path
 
 import httpx
+import pytest
 
 from yairun_cli import GeminiClient
 from yairun_cli.aiml import AIMLManager
@@ -88,3 +92,151 @@ def test_gemini_client_aiml_hit_and_fallback(tmp_path):
         assert client.history[2]["parts"][0]["text"] == "Complex prompt for Gemini"
         assert client.history[3]["role"] == "model"
         assert client.history[3]["parts"][0]["text"] == "Gemini fallback response"
+
+
+def make_manager(tmp_path, categories):
+    aiml_dir = tmp_path / ".agents" / "aiml"
+    aiml_dir.mkdir(parents=True)
+    (aiml_dir / "rules.aiml").write_text(
+        f'<aiml version="1.0.1">{categories}</aiml>', encoding="utf-8"
+    )
+    return AIMLManager(workspace_root=str(tmp_path))
+
+
+def test_pattern_priority_wildcards_and_normalization(tmp_path):
+    manager = make_manager(
+        tmp_path,
+        """
+        <category><pattern>_ WORLD</pattern><template>underscore <star/></template></category>
+        <category><pattern>HELLO WORLD</pattern><template>exact</template></category>
+        <category><pattern>HELLO FRIEND</pattern><template>exact friend</template></category>
+        <category><pattern>HELLO *</pattern><template>star <star/></template></category>
+        <category><pattern>PAIR * AND *</pattern>
+          <template><star index="2"/> / <star/></template>
+        </category>
+        """,
+    )
+    assert manager.respond("Hello, world!") == "underscore Hello"
+    assert manager.respond("hello friend") == "exact friend"
+    assert manager.respond("hello there") == "star there"
+    assert manager.respond("hello Jean-Luc") == "star Jean-Luc"
+    assert manager.respond("pair one and two words") == "two words / one"
+    assert manager.respond("hello") == ""
+
+
+def test_context_predicates_conditions_and_history(tmp_path):
+    manager = make_manager(
+        tmp_path,
+        """
+        <category><pattern>CALL ME *</pattern>
+          <template><think><set name="name"><star/></set>
+            <set name="topic">SPACE</set></think>Hello <get name="name"/>.</template>
+        </category>
+        <topic name="SPACE">
+          <category><pattern>YES</pattern><that>HELLO *</that>
+            <template><thatstar/> <condition name="name">
+              <li value="ADA">known</li><li>unknown</li></condition></template>
+          </category>
+        </topic>
+        <category><pattern>YES</pattern><template>generic</template></category>
+        <category><pattern>HISTORY</pattern>
+          <template><input index="2"/> / <that index="1"/></template></category>
+        """,
+    )
+    assert manager.respond("Call me Ada") == "Hello Ada."
+    assert manager.respond("yes") == "Ada known"
+    assert manager.respond("history") == "yes / Ada known"
+    manager.reload()
+    assert manager.respond("yes") == "generic"
+
+
+def test_reductions_template_processing_and_inline_learning(tmp_path):
+    manager = make_manager(
+        tmp_path,
+        """
+        <category><pattern>HELLO *</pattern>
+          <template>Hello <formal><star/></formal></template></category>
+        <category><pattern>HI *</pattern><template><srai>HELLO <star/></srai></template></category>
+        <category><pattern>REMEMBER *</pattern><template>
+          <learn><category><pattern>RECALL</pattern>
+            <template><eval><star/></eval></template></category></learn>Saved
+        </template></category>
+        <category><pattern>LOOP</pattern><template><srai>LOOP</srai></template></category>
+        """,
+    )
+    assert manager.respond("hi world") == "Hello World"
+    assert manager.respond("remember apples") == "Saved"
+    assert manager.respond("recall") == "apples"
+    with pytest.raises(RuntimeError, match="symbolic reduction"):
+        manager.respond("loop")
+    manager.reload()
+    assert manager.respond("recall") == ""
+
+
+def test_context_wildcards_and_history_extensions(tmp_path):
+    manager = make_manager(
+        tmp_path,
+        """
+        <category><pattern>BEGIN *</pattern>
+          <template><think><set name="topic">ABOUT <star/></set></think>READY <star/></template>
+        </category>
+        <topic name="ABOUT *">
+          <category><pattern>CONTINUE</pattern><that>READY *</that>
+            <template><thatstar/> / <topicstar/></template>
+          </category>
+        </topic>
+        <category><pattern>PREVIOUS</pattern><template><that index="2,*"/></template></category>
+        """,
+    )
+    assert manager.respond("begin astronomy") == "READY astronomy"
+    assert manager.respond("continue") == "astronomy / astronomy"
+    assert manager.respond("previous") == "READY astronomy"
+
+
+def test_loading_errors_and_unsupported_elements_are_visible(tmp_path, caplog):
+    manager = make_manager(
+        tmp_path,
+        "<category><pattern>BAD</pattern><template><unknown/></template></category>",
+    )
+    assert "Unsupported AIML elements" in caplog.text
+    with pytest.raises(ValueError, match="Unsupported AIML element"):
+        manager.respond("bad")
+    (tmp_path / ".agents" / "aiml" / "broken.aiml").write_text(
+        "<aiml>", encoding="utf-8"
+    )
+    manager.reload()
+    assert "Cannot load AIML file" in caplog.text
+    assert len(manager.loaded_files) == 1
+
+
+def test_missing_capture_is_reported_without_breaking_response(tmp_path, caplog):
+    manager = make_manager(
+        tmp_path,
+        "<category><pattern>HELLO</pattern><template>Hello <star/>!</template></category>",
+    )
+    assert manager.respond("hello") == "Hello !"
+    assert "AIML <star> index 1 is out of range" in caplog.text
+
+
+def test_bundled_corpus_structure_and_real_rule():
+    root = Path(__file__).resolve().parents[1]
+    directory = root / ".agents" / "aiml"
+    digests = {}
+    for path in directory.glob("*.aiml"):
+        document = ET.parse(path).getroot()
+        assert document.tag == "aiml", path
+        canonical = ET.canonicalize(from_file=path, strip_text=True)
+        digest = hashlib.sha256(canonical.encode()).hexdigest()
+        assert digest not in digests, (path, digests.get(digest))
+        digests[digest] = path
+        for element in document:
+            categories = list(element) if element.tag == "topic" else [element]
+            for category in categories:
+                assert category.tag == "category", path
+                assert [child.tag for child in category] in (
+                    ["pattern", "template"],
+                    ["pattern", "that", "template"],
+                ), path
+    manager = AIMLManager(workspace_root=str(root))
+    assert len(manager.loaded_files) == len(list(directory.glob("*.aiml")))
+    assert manager.respond("who created aiml") == "Dr. Richard S. Wallace created AIML."

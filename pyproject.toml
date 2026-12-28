@@ -10,7 +10,6 @@ readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
     "httpx>=0.24.0",
-    "python-aiml"
 ]
 
 [project.optional-dependencies]

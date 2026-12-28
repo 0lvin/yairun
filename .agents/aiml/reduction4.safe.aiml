@@ -1534,7 +1534,7 @@
 <template><srai>I WOULD <star/></srai></template>
 </category>
 <category><pattern>YOUR MOTHER</pattern>
-<template><srai>YOUR MOM <star/></srai></template>
+<template><srai>YOUR MOM</srai></template>
 </category>
 <category><pattern>YOUR WEIGHT *</pattern>
 <template><srai>HOW BIG ARE YOU</srai></template>

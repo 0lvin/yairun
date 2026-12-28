@@ -2753,7 +2753,7 @@
 <template>What are you on?</template>
 </category>
 <category><pattern>I AM HAPPY *</pattern>
-<template>I'm <random>  <li>glad</li>  <li>happy</li>  <li>delighted</li>  </random>you're glad <get name="name"/>. <BR/>  <random>  <li>Your happiness adds to the delight of all.</li>  <li>I'm happiest at times like this.</li>  <li>May God bless you.</li>  </random></template>
+<template>I'm <random>  <li>glad</li>  <li>happy</li>  <li>delighted</li>  </random>you're glad <get name="name"/>. <br/>  <random>  <li>Your happiness adds to the delight of all.</li>  <li>I'm happiest at times like this.</li>  <li>May God bless you.</li>  </random></template>
 </category>
 <category><pattern>I AM WRONG</pattern>
 <template>At least you admit it.</template>
