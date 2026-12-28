@@ -1,4 +1,4 @@
-import httpx
+import http_mock
 
 from yairun_cli.client import GeminiClient
 from yairun_cli.skills import SkillManager
@@ -57,11 +57,11 @@ def test_function_calling_activate_skill(tmp_path):
 
     calls = 0
 
-    def mock_handler(request: httpx.Request) -> httpx.Response:
+    def mock_handler(request: http_mock.Request) -> http_mock.Response:
         nonlocal calls
         calls += 1
         if calls == 1:
-            return httpx.Response(
+            return http_mock.Response(
                 200,
                 json={
                     "candidates": [
@@ -81,7 +81,7 @@ def test_function_calling_activate_skill(tmp_path):
                 },
             )
         else:
-            return httpx.Response(
+            return http_mock.Response(
                 200,
                 json={
                     "candidates": [
@@ -96,7 +96,7 @@ def test_function_calling_activate_skill(tmp_path):
                 },
             )
 
-    transport = httpx.MockTransport(mock_handler)
+    transport = http_mock.MockTransport(mock_handler)
     with GeminiClient(
         api_key="fake-key", transport=transport, workspace_root=str(tmp_path)
     ) as client:

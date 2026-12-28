@@ -1,18 +1,54 @@
+import io
 import json
 import logging
 import os
 import re
 import sys
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from typing import Any
-
-import httpx
 
 from .agents import AgentManager
 from .aiml import AIMLManager
 from .skills import SkillManager
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass
+class _HttpResponse:
+    status_code: int
+    headers: Mapping[str, str]
+    body: bytes
+    url: str
+
+    @property
+    def text(self) -> str:
+        """Decode the response body as UTF-8."""
+        return self.body.decode("utf-8", errors="replace")
+
+    def json(self) -> Any:
+        """Parse the response body as JSON."""
+        return json.loads(self.text)
+
+    def raise_for_status(self) -> None:
+        """Raise urllib's standard HTTP error for unsuccessful responses."""
+        if self.status_code >= 400:
+            raise urllib.error.HTTPError(
+                self.url,
+                self.status_code,
+                self.text,
+                self.headers,
+                io.BytesIO(self.body),
+            )
+
+
+HttpTransport = Callable[[urllib.request.Request], tuple[int, Mapping[str, str], bytes]]
+
 
 TOOLS = {
     "functionDeclarations": [
@@ -203,7 +239,7 @@ TOOLS = {
 
 class GeminiClient:
     """
-    A minimal, robust Python client for the Google Gemini API built with httpx.
+    A minimal, robust Python client for the Google Gemini API built with urllib.
 
     Features:
     - Synchronous generation with Gemini models (default: gemini-3.5-flash-lite).
@@ -224,7 +260,7 @@ class GeminiClient:
         timeout: float = 30.0,
         max_retries: int = 3,
         initial_backoff: float = 1.0,
-        transport: httpx.BaseTransport | None = None,
+        transport: HttpTransport | None = None,
         workspace_root: str | None = None,
         thoughts: bool = False,
         thinking_level: str | int | None = None,
@@ -240,7 +276,7 @@ class GeminiClient:
             timeout: Request timeout in seconds.
             max_retries: Maximum number of retry attempts for rate-limit errors.
             initial_backoff: Initial backoff duration in seconds for fallback retries.
-            transport: Optional custom httpx transport (useful for mocking during tests).
+            transport: Optional request callable (useful for mocking during tests).
             workspace_root: Root directory for resolving @file mentions securely.
             thoughts: Whether to enable returning/showing model thoughts/reasoning.
             thinking_level: Thinking level for model reasoning (e.g. LOW, MEDIUM, HIGH or budget).
@@ -267,12 +303,44 @@ class GeminiClient:
         self.agent_manager = AgentManager(workspace_root=self.workspace_root)
         self.aiml_manager = AIMLManager(workspace_root=self.workspace_root)
         self.history: list[dict[str, Any]] = []
+        self._transport = transport
 
-        # Configure httpx client with optional custom transport (e.g. MockTransport)
-        client_kwargs: dict[str, Any] = {"timeout": self.timeout}
-        if transport:
-            client_kwargs["transport"] = transport
-        self._client = httpx.Client(**client_kwargs)
+    def _post_json(
+        self, url: str, params: Mapping[str, str], payload: dict[str, Any]
+    ) -> _HttpResponse:
+        """Send a JSON POST request with urllib or the configured test transport."""
+        request_url = f"{url}?{urllib.parse.urlencode(params)}"
+        request = urllib.request.Request(
+            request_url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+
+        if self._transport is not None:
+            status_code, headers, body = self._transport(request)
+            return _HttpResponse(
+                status_code,
+                headers,
+                body,
+                request_url,
+            )
+
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout) as raw_response:
+                return _HttpResponse(
+                    raw_response.status,
+                    raw_response.headers,
+                    raw_response.read(),
+                    request_url,
+                )
+        except urllib.error.HTTPError as error:
+            return _HttpResponse(
+                error.code,
+                error.headers,
+                error.read(),
+                request_url,
+            )
 
     def _build_system_instruction(self, system_instruction: str | None = None) -> str:
         """
@@ -876,7 +944,7 @@ class GeminiClient:
 
         return final_prompt, list(referenced_files)
 
-    def _is_rate_limit_error(self, response: httpx.Response) -> bool:
+    def _is_rate_limit_error(self, response: _HttpResponse) -> bool:
         """
         Determines whether an HTTP response indicates a rate limit or quota exhaustion error.
         Checks for HTTP 429 status code or RESOURCE_EXHAUSTED status / rate limit messages in JSON body.
@@ -899,7 +967,7 @@ class GeminiClient:
         return False
 
     def _get_retry_delay(
-        self, response: httpx.Response, fallback_backoff: float
+        self, response: _HttpResponse, fallback_backoff: float
     ) -> float:
         """
         Extracts the precise retry delay specified by the API error response.
@@ -1060,7 +1128,7 @@ class GeminiClient:
             for attempt in range(self.max_retries + 1):
                 try:
                     logger.debug("Requested:\n%s", json.dumps(payload, indent=2))
-                    response = self._client.post(url, params=params, json=payload)
+                    response = self._post_json(url, params, payload)
 
                     if (
                         self._is_rate_limit_error(response)
@@ -1076,22 +1144,24 @@ class GeminiClient:
                     logger.debug("Response:\n%s", json.dumps(response_data, indent=2))
                     break
 
-                except (httpx.HTTPStatusError, httpx.RequestError) as e:
+                except urllib.error.HTTPError as e:
                     last_exception = e
-                    if isinstance(e, httpx.HTTPStatusError):
-                        print(
-                            f"\nAPI Error Response text: {e.response.text}",
-                            file=sys.stderr,
-                        )
+                    error_body = e.read().decode("utf-8", errors="replace")
+                    print(f"\nAPI Error Response text: {error_body}", file=sys.stderr)
                     if (
-                        isinstance(e, httpx.HTTPStatusError)
-                        and self._is_rate_limit_error(e.response)
+                        self._is_rate_limit_error(response)
                         and attempt < self.max_retries
                     ):
-                        delay = self._get_retry_delay(e.response, backoff)
+                        delay = self._get_retry_delay(response, backoff)
                         time.sleep(delay)
                         backoff *= 2
                         continue
+                    if attempt >= self.max_retries:
+                        if self.history and self.history[-1].get("role") == "user":
+                            self.history.pop()
+                        raise
+                except (urllib.error.URLError, TimeoutError, OSError) as e:
+                    last_exception = e
                     if attempt >= self.max_retries:
                         if self.history and self.history[-1].get("role") == "user":
                             self.history.pop()
@@ -1232,8 +1302,7 @@ class GeminiClient:
             return response_text
 
     def close(self):
-        """Close the underlying httpx client connection."""
-        self._client.close()
+        """Close the client (urllib does not retain an open connection)."""
 
     def __enter__(self):
         return self

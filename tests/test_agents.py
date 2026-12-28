@@ -1,4 +1,4 @@
-import httpx
+import http_mock
 
 from yairun_cli.agents import AgentManager
 from yairun_cli.client import GeminiClient
@@ -59,11 +59,11 @@ def test_gemini_client_agent_integration(tmp_path):
 
     calls = 0
 
-    def mock_handler(request: httpx.Request) -> httpx.Response:
+    def mock_handler(request: http_mock.Request) -> http_mock.Response:
         nonlocal calls
         calls += 1
         if calls == 1:
-            return httpx.Response(
+            return http_mock.Response(
                 200,
                 json={
                     "candidates": [
@@ -83,7 +83,7 @@ def test_gemini_client_agent_integration(tmp_path):
                 },
             )
         else:
-            return httpx.Response(
+            return http_mock.Response(
                 200,
                 json={
                     "candidates": [
@@ -96,7 +96,7 @@ def test_gemini_client_agent_integration(tmp_path):
                 },
             )
 
-    transport = httpx.MockTransport(mock_handler)
+    transport = http_mock.MockTransport(mock_handler)
     with GeminiClient(
         api_key="fake-key", transport=transport, workspace_root=str(tmp_path)
     ) as client:
@@ -123,8 +123,8 @@ def test_global_agent_instructions_loading(tmp_path):
     global_instr = manager.get_global_agent_instructions()
     assert "Global agent guidelines and project standards." in global_instr
 
-    transport = httpx.MockTransport(
-        lambda req: httpx.Response(
+    transport = http_mock.MockTransport(
+        lambda req: http_mock.Response(
             200, json={"candidates": [{"content": {"parts": [{"text": "OK"}]}}]}
         )
     )

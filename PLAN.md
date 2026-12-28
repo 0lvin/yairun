@@ -1,21 +1,21 @@
-# Minimal Python Gemini Client Plan (`httpx`) & Agentic Roadmap
+# Minimal Python Gemini Client Plan & Agentic Roadmap
 
 ## 1. Project Structure & Setup
 Create a lightweight Python package structure:
 ```
 gemini-client-py/
-├── pyproject.toml         # Project metadata & dependencies (httpx, pytest)
+├── pyproject.toml         # Project metadata & dependencies (pytest)
 ├── PLAN.md                # This architectural plan & agentic roadmap
 ├── README.md              # Usage instructions & setup guide
 ├── gemini_client/
 │   ├── __init__.py        # Package exports
-│   ├── client.py          # Core Gemini API client using httpx
+│   ├── client.py          # Core Gemini API client using urllib
 │   ├── agent.py           # Multi-step agent loop & tool orchestrator (Roadmap)
 │   ├── tools.py           # Function calling / tool definitions (Roadmap)
 │   ├── skills.py          # Skill loading & execution framework (Roadmap)
 │   └── cli.py             # Command-line interface using argparse
 └── tests/
-    └── test_client.py     # Unit tests using httpx MockTransport / pytest
+    └── test_client.py     # Unit tests using a mock transport / pytest
 ```
 
 ---
@@ -23,14 +23,14 @@ gemini-client-py/
 ## 2. Core Components (Implemented)
 
 ### A. Dependencies (`pyproject.toml`)
-- **Runtime:** `httpx >= 0.24.0`
+- **Runtime:** Python standard library (`urllib`)
 - **Development/Testing:** `pytest >= 7.0.0`
 
 ### B. Core API Client (`gemini_client/client.py`)
 - **Authentication:** Retrieve API key from environment variables (`GEMINI_API_KEY` or `GOOGLE_API_KEY`).
 - **Endpoint Structure:** `POST /models/{model}:generateContent?key={api_key}`
 - **Client Features:**
-  - `GeminiClient` class wrapping `httpx.Client`.
+  - `GeminiClient` class wrapping Python's standard-library HTTP client.
   - `@` file mention parsing (`@filename`) with workspace security boundary enforcement.
   - Rate-limit retry handling (429 / `RESOURCE_EXHAUSTED`) with `Retry-After` header extraction, `retryDelay` parsing, and exponential backoff fallback.
 
@@ -51,7 +51,7 @@ gemini-client-py/
   ```).
 
 ### D. Testing (`tests/test_client.py`)
-- Unit tests using `httpx.MockTransport` covering success, errors, file mentions, security traversal, and rate-limit retries.
+- Unit tests using an injected mock transport covering success, errors, file mentions, security traversal, and rate-limit retries.
 
 ---
 

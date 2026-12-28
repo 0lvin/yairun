@@ -3,7 +3,7 @@ import os
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-import httpx
+import http_mock
 import pytest
 
 from yairun_cli import GeminiClient
@@ -63,15 +63,15 @@ def test_gemini_client_aiml_hit_and_fallback(tmp_path):
         encoding="utf-8",
     )
 
-    def mock_handler(request: httpx.Request) -> httpx.Response:
+    def mock_handler(request: http_mock.Request) -> http_mock.Response:
         response_data = {
             "candidates": [
                 {"content": {"parts": [{"text": "Gemini fallback response"}]}}
             ]
         }
-        return httpx.Response(200, json=response_data)
+        return http_mock.Response(200, json=response_data)
 
-    transport = httpx.MockTransport(mock_handler)
+    transport = http_mock.MockTransport(mock_handler)
     with GeminiClient(
         api_key="fake-key", transport=transport, workspace_root=str(tmp_path)
     ) as client:

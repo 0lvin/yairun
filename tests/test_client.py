@@ -1,6 +1,8 @@
+import json as json_module
 import time
+import urllib.error
 
-import httpx
+import http_mock
 import pytest
 
 from yairun_cli import GeminiClient
@@ -21,7 +23,9 @@ def test_missing_api_key(monkeypatch):
 
 
 def test_generate_content_success():
-    def mock_handler(request: httpx.Request) -> httpx.Response:
+    """Return a decoded candidate from the injected transport."""
+
+    def mock_handler(request: http_mock.Request) -> http_mock.Response:
         assert "generateContent" in str(request.url)
         assert "key=fake-key" in str(request.url)
 
@@ -30,22 +34,62 @@ def test_generate_content_success():
                 {"content": {"parts": [{"text": "Hello from Gemini mock!"}]}}
             ]
         }
-        return httpx.Response(200, json=response_data)
+        return http_mock.Response(200, json=response_data)
 
-    transport = httpx.MockTransport(mock_handler)
+    transport = http_mock.MockTransport(mock_handler)
     with GeminiClient(api_key="fake-key", transport=transport) as client:
         result = client.generate_content("Hello")
         assert result == "Hello from Gemini mock!"
 
 
-def test_generate_content_error():
-    def mock_handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(400, json={"error": {"message": "Bad Request"}})
+def test_generate_content_uses_standard_library_http_client(monkeypatch):
+    """Send requests with urllib when no custom transport is configured."""
 
-    transport = httpx.MockTransport(mock_handler)
-    with GeminiClient(api_key="fake-key", transport=transport) as client:
-        with pytest.raises(httpx.HTTPStatusError):
-            client.generate_content("Hello")
+    response_data = {
+        "candidates": [{"content": {"parts": [{"text": "Hello from urllib!"}]}}]
+    }
+
+    class MockResponse:
+        """Response stub for the standard-library request test."""
+
+        def __init__(self):
+            self.status = 200
+            self.headers = {}
+
+        def __enter__(self):
+            """Return this response as a context manager."""
+            return self
+
+        def __exit__(self, *_exc_info):
+            """Complete the response context."""
+
+        def read(self):
+            """Return the mocked JSON response body."""
+            return json_module.dumps(response_data).encode("utf-8")
+
+    def mock_urlopen(request, timeout):
+        assert request.full_url.endswith("generateContent?key=fake-key")
+        assert request.get_method() == "POST"
+        assert request.headers["Content-type"] == "application/json"
+        assert json_module.loads(request.data)["contents"]
+        assert timeout == 7
+        return MockResponse()
+
+    monkeypatch.setattr("yairun_cli.client.urllib.request.urlopen", mock_urlopen)
+    with GeminiClient(api_key="fake-key", timeout=7) as client:
+        assert client.generate_content("Hello") == "Hello from urllib!"
+
+
+def test_generate_content_error():
+    def mock_handler(request: http_mock.Request) -> http_mock.Response:
+        return http_mock.Response(400, json={"error": {"message": "Bad Request"}})
+
+    transport = http_mock.MockTransport(mock_handler)
+    with (
+        GeminiClient(api_key="fake-key", transport=transport) as client,
+        pytest.raises(urllib.error.HTTPError),
+    ):
+        client.generate_content("Hello")
 
 
 def test_file_mention_resolution(tmp_path):
@@ -54,14 +98,14 @@ def test_file_mention_resolution(tmp_path):
 
     captured_requests = []
 
-    def mock_handler(request: httpx.Request) -> httpx.Response:
+    def mock_handler(request: http_mock.Request) -> http_mock.Response:
         captured_requests.append(request)
         response_data = {
             "candidates": [{"content": {"parts": [{"text": "Processed file prompt."}]}}]
         }
-        return httpx.Response(200, json=response_data)
+        return http_mock.Response(200, json=response_data)
 
-    transport = httpx.MockTransport(mock_handler)
+    transport = http_mock.MockTransport(mock_handler)
     with GeminiClient(
         api_key="fake-key", transport=transport, workspace_root=str(tmp_path)
     ) as client:
@@ -78,7 +122,7 @@ def test_file_mention_resolution(tmp_path):
 
 
 def test_file_mention_not_found(tmp_path):
-    transport = httpx.MockTransport(lambda r: httpx.Response(200, json={}))
+    transport = http_mock.MockTransport(lambda r: http_mock.Response(200, json={}))
     with (
         GeminiClient(
             api_key="fake-key", transport=transport, workspace_root=str(tmp_path)
@@ -89,7 +133,7 @@ def test_file_mention_not_found(tmp_path):
 
 
 def test_file_mention_security_traversal(tmp_path):
-    transport = httpx.MockTransport(lambda r: httpx.Response(200, json={}))
+    transport = http_mock.MockTransport(lambda r: http_mock.Response(200, json={}))
     with (
         GeminiClient(
             api_key="fake-key", transport=transport, workspace_root=str(tmp_path)
@@ -102,11 +146,11 @@ def test_file_mention_security_traversal(tmp_path):
 def test_rate_limit_retry_success():
     attempts = 0
 
-    def mock_handler(request: httpx.Request) -> httpx.Response:
+    def mock_handler(request: http_mock.Request) -> http_mock.Response:
         nonlocal attempts
         attempts += 1
         if attempts < 3:
-            return httpx.Response(
+            return http_mock.Response(
                 429,
                 json={
                     "error": {
@@ -115,7 +159,7 @@ def test_rate_limit_retry_success():
                     }
                 },
             )
-        return httpx.Response(
+        return http_mock.Response(
             200,
             json={
                 "candidates": [
@@ -124,7 +168,7 @@ def test_rate_limit_retry_success():
             },
         )
 
-    transport = httpx.MockTransport(mock_handler)
+    transport = http_mock.MockTransport(mock_handler)
     with GeminiClient(
         api_key="fake-key", transport=transport, max_retries=3, initial_backoff=0.01
     ) as client:
@@ -140,19 +184,19 @@ def test_rate_limit_retry_with_response_delay(monkeypatch):
 
     attempts = 0
 
-    def mock_handler(request: httpx.Request) -> httpx.Response:
+    def mock_handler(request: http_mock.Request) -> http_mock.Response:
         nonlocal attempts
         attempts += 1
         if attempts == 1:
             # Test Retry-After header
-            return httpx.Response(
+            return http_mock.Response(
                 429,
                 headers={"retry-after": "5"},
                 json={"error": {"message": "Too many requests"}},
             )
         elif attempts == 2:
             # Test error details retryDelay
-            return httpx.Response(
+            return http_mock.Response(
                 429,
                 json={
                     "error": {
@@ -161,11 +205,11 @@ def test_rate_limit_retry_with_response_delay(monkeypatch):
                     }
                 },
             )
-        return httpx.Response(
+        return http_mock.Response(
             200, json={"candidates": [{"content": {"parts": [{"text": "Success!"}]}}]}
         )
 
-    transport = httpx.MockTransport(mock_handler)
+    transport = http_mock.MockTransport(mock_handler)
     with GeminiClient(api_key="fake-key", transport=transport, max_retries=3) as client:
         res = client.generate_content("Delay test")
         assert res == "Success!"
@@ -175,8 +219,8 @@ def test_rate_limit_retry_with_response_delay(monkeypatch):
 
 
 def test_rate_limit_retry_exhaustion():
-    def mock_handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
+    def mock_handler(request: http_mock.Request) -> http_mock.Response:
+        return http_mock.Response(
             429,
             json={
                 "error": {
@@ -186,12 +230,12 @@ def test_rate_limit_retry_exhaustion():
             },
         )
 
-    transport = httpx.MockTransport(mock_handler)
+    transport = http_mock.MockTransport(mock_handler)
     with (
         GeminiClient(
             api_key="fake-key", transport=transport, max_retries=2, initial_backoff=0.01
         ) as client,
-        pytest.raises(httpx.HTTPStatusError),
+        pytest.raises(urllib.error.HTTPError),
     ):
         client.generate_content("Exhaustion test")
 
@@ -200,7 +244,7 @@ def test_client_chat_history():
     responses = ["Hello there!", "I am doing well, thank you."]
     call_count = 0
 
-    def mock_handler(request: httpx.Request) -> httpx.Response:
+    def mock_handler(request: http_mock.Request) -> http_mock.Response:
         nonlocal call_count
         import json
 
@@ -222,11 +266,11 @@ def test_client_chat_history():
 
         res_text = responses[call_count]
         call_count += 1
-        return httpx.Response(
+        return http_mock.Response(
             200, json={"candidates": [{"content": {"parts": [{"text": res_text}]}}]}
         )
 
-    transport = httpx.MockTransport(mock_handler)
+    transport = http_mock.MockTransport(mock_handler)
     with GeminiClient(api_key="fake-key", transport=transport) as client:
         r1 = client.chat("Hi")
         assert r1 == "Hello there!"
@@ -271,7 +315,7 @@ def test_function_calling_read_file(tmp_path):
 
     calls = 0
 
-    def mock_handler(request: httpx.Request) -> httpx.Response:
+    def mock_handler(request: http_mock.Request) -> http_mock.Response:
         nonlocal calls
         calls += 1
         import json
@@ -280,7 +324,7 @@ def test_function_calling_read_file(tmp_path):
         contents = body["contents"]
 
         if calls == 1:
-            return httpx.Response(
+            return http_mock.Response(
                 200,
                 json={
                     "candidates": [
@@ -303,7 +347,7 @@ def test_function_calling_read_file(tmp_path):
             assert any(
                 "Secret file content via function call." in str(c) for c in contents
             )
-            return httpx.Response(
+            return http_mock.Response(
                 200,
                 json={
                     "candidates": [
@@ -320,7 +364,7 @@ def test_function_calling_read_file(tmp_path):
                 },
             )
 
-    transport = httpx.MockTransport(mock_handler)
+    transport = http_mock.MockTransport(mock_handler)
     with GeminiClient(
         api_key="fake-key", transport=transport, workspace_root=str(tmp_path)
     ) as client:
@@ -332,11 +376,11 @@ def test_function_calling_read_file(tmp_path):
 def test_function_calling_write_file(tmp_path):
     calls = 0
 
-    def mock_handler(request: httpx.Request) -> httpx.Response:
+    def mock_handler(request: http_mock.Request) -> http_mock.Response:
         nonlocal calls
         calls += 1
         if calls == 1:
-            return httpx.Response(
+            return http_mock.Response(
                 200,
                 json={
                     "candidates": [
@@ -359,7 +403,7 @@ def test_function_calling_write_file(tmp_path):
                 },
             )
         else:
-            return httpx.Response(
+            return http_mock.Response(
                 200,
                 json={
                     "candidates": [
@@ -368,7 +412,7 @@ def test_function_calling_write_file(tmp_path):
                 },
             )
 
-    transport = httpx.MockTransport(mock_handler)
+    transport = http_mock.MockTransport(mock_handler)
     with GeminiClient(
         api_key="fake-key", transport=transport, workspace_root=str(tmp_path)
     ) as client:
@@ -386,11 +430,11 @@ def test_function_calling_edit_file(tmp_path):
 
     calls = 0
 
-    def mock_handler(request: httpx.Request) -> httpx.Response:
+    def mock_handler(request: http_mock.Request) -> http_mock.Response:
         nonlocal calls
         calls += 1
         if calls == 1:
-            return httpx.Response(
+            return http_mock.Response(
                 200,
                 json={
                     "candidates": [
@@ -414,7 +458,7 @@ def test_function_calling_edit_file(tmp_path):
                 },
             )
         else:
-            return httpx.Response(
+            return http_mock.Response(
                 200,
                 json={
                     "candidates": [
@@ -423,7 +467,7 @@ def test_function_calling_edit_file(tmp_path):
                 },
             )
 
-    transport = httpx.MockTransport(mock_handler)
+    transport = http_mock.MockTransport(mock_handler)
     with GeminiClient(
         api_key="fake-key", transport=transport, workspace_root=str(tmp_path)
     ) as client:
@@ -439,11 +483,11 @@ def test_function_calling_list_directory(tmp_path):
 
     calls = 0
 
-    def mock_handler(request: httpx.Request) -> httpx.Response:
+    def mock_handler(request: http_mock.Request) -> http_mock.Response:
         nonlocal calls
         calls += 1
         if calls == 1:
-            return httpx.Response(
+            return http_mock.Response(
                 200,
                 json={
                     "candidates": [
@@ -463,7 +507,7 @@ def test_function_calling_list_directory(tmp_path):
                 },
             )
         else:
-            return httpx.Response(
+            return http_mock.Response(
                 200,
                 json={
                     "candidates": [
@@ -472,7 +516,7 @@ def test_function_calling_list_directory(tmp_path):
                 },
             )
 
-    transport = httpx.MockTransport(mock_handler)
+    transport = http_mock.MockTransport(mock_handler)
     with GeminiClient(
         api_key="fake-key", transport=transport, workspace_root=str(tmp_path)
     ) as client:
@@ -488,11 +532,11 @@ def test_function_calling_search_files(tmp_path):
 
     calls = 0
 
-    def mock_handler(request: httpx.Request) -> httpx.Response:
+    def mock_handler(request: http_mock.Request) -> http_mock.Response:
         nonlocal calls
         calls += 1
         if calls == 1:
-            return httpx.Response(
+            return http_mock.Response(
                 200,
                 json={
                     "candidates": [
@@ -512,7 +556,7 @@ def test_function_calling_search_files(tmp_path):
                 },
             )
         else:
-            return httpx.Response(
+            return http_mock.Response(
                 200,
                 json={
                     "candidates": [
@@ -521,7 +565,7 @@ def test_function_calling_search_files(tmp_path):
                 },
             )
 
-    transport = httpx.MockTransport(mock_handler)
+    transport = http_mock.MockTransport(mock_handler)
     with GeminiClient(
         api_key="fake-key", transport=transport, workspace_root=str(tmp_path)
     ) as client:
@@ -533,11 +577,11 @@ def test_function_calling_search_files(tmp_path):
 def test_function_calling_run_shell_command(tmp_path):
     calls = 0
 
-    def mock_handler(request: httpx.Request) -> httpx.Response:
+    def mock_handler(request: http_mock.Request) -> http_mock.Response:
         nonlocal calls
         calls += 1
         if calls == 1:
-            return httpx.Response(
+            return http_mock.Response(
                 200,
                 json={
                     "candidates": [
@@ -557,7 +601,7 @@ def test_function_calling_run_shell_command(tmp_path):
                 },
             )
         else:
-            return httpx.Response(
+            return http_mock.Response(
                 200,
                 json={
                     "candidates": [
@@ -566,7 +610,7 @@ def test_function_calling_run_shell_command(tmp_path):
                 },
             )
 
-    transport = httpx.MockTransport(mock_handler)
+    transport = http_mock.MockTransport(mock_handler)
     with GeminiClient(
         api_key="fake-key", transport=transport, workspace_root=str(tmp_path)
     ) as client:
@@ -581,11 +625,11 @@ def test_function_calling_execute_script(tmp_path):
 
     calls = 0
 
-    def mock_handler(request: httpx.Request) -> httpx.Response:
+    def mock_handler(request: http_mock.Request) -> http_mock.Response:
         nonlocal calls
         calls += 1
         if calls == 1:
-            return httpx.Response(
+            return http_mock.Response(
                 200,
                 json={
                     "candidates": [
@@ -605,7 +649,7 @@ def test_function_calling_execute_script(tmp_path):
                 },
             )
         else:
-            return httpx.Response(
+            return http_mock.Response(
                 200,
                 json={
                     "candidates": [
@@ -614,7 +658,7 @@ def test_function_calling_execute_script(tmp_path):
                 },
             )
 
-    transport = httpx.MockTransport(mock_handler)
+    transport = http_mock.MockTransport(mock_handler)
     with GeminiClient(
         api_key="fake-key", transport=transport, workspace_root=str(tmp_path)
     ) as client:
@@ -634,11 +678,11 @@ def test_function_calling_apply_patch(tmp_path):
 
     calls = 0
 
-    def mock_handler(request: httpx.Request) -> httpx.Response:
+    def mock_handler(request: http_mock.Request) -> http_mock.Response:
         nonlocal calls
         calls += 1
         if calls == 1:
-            return httpx.Response(
+            return http_mock.Response(
                 200,
                 json={
                     "candidates": [
@@ -658,14 +702,14 @@ def test_function_calling_apply_patch(tmp_path):
                 },
             )
         else:
-            return httpx.Response(
+            return http_mock.Response(
                 200,
                 json={
                     "candidates": [{"content": {"parts": [{"text": "Patch applied."}]}}]
                 },
             )
 
-    transport = httpx.MockTransport(mock_handler)
+    transport = http_mock.MockTransport(mock_handler)
     with GeminiClient(
         api_key="fake-key", transport=transport, workspace_root=str(tmp_path)
     ) as client:
@@ -704,9 +748,9 @@ def test_cli_log_level_argument(monkeypatch):
 def test_thoughts_disabled_by_default():
     captured_requests = []
 
-    def mock_handler(request: httpx.Request) -> httpx.Response:
+    def mock_handler(request: http_mock.Request) -> http_mock.Response:
         captured_requests.append(request)
-        return httpx.Response(
+        return http_mock.Response(
             200,
             json={
                 "candidates": [
@@ -722,7 +766,7 @@ def test_thoughts_disabled_by_default():
             },
         )
 
-    transport = httpx.MockTransport(mock_handler)
+    transport = http_mock.MockTransport(mock_handler)
     with GeminiClient(
         api_key="fake-key", transport=transport, thoughts=False
     ) as client:
@@ -740,9 +784,9 @@ def test_thoughts_disabled_by_default():
 def test_thoughts_enabled():
     captured_requests = []
 
-    def mock_handler(request: httpx.Request) -> httpx.Response:
+    def mock_handler(request: http_mock.Request) -> http_mock.Response:
         captured_requests.append(request)
-        return httpx.Response(
+        return http_mock.Response(
             200,
             json={
                 "candidates": [
@@ -758,7 +802,7 @@ def test_thoughts_enabled():
             },
         )
 
-    transport = httpx.MockTransport(mock_handler)
+    transport = http_mock.MockTransport(mock_handler)
     with GeminiClient(api_key="fake-key", transport=transport, thoughts=True) as client:
         res = client.generate_content("What is the meaning of life?")
         assert "[Thoughts:" in res
@@ -775,9 +819,9 @@ def test_thoughts_enabled():
 def test_thinking_level():
     captured_requests = []
 
-    def mock_handler(request: httpx.Request) -> httpx.Response:
+    def mock_handler(request: http_mock.Request) -> http_mock.Response:
         captured_requests.append(request)
-        return httpx.Response(
+        return http_mock.Response(
             200,
             json={
                 "candidates": [
@@ -792,7 +836,7 @@ def test_thinking_level():
             },
         )
 
-    transport = httpx.MockTransport(mock_handler)
+    transport = http_mock.MockTransport(mock_handler)
     with GeminiClient(
         api_key="fake-key", transport=transport, thinking_level="MEDIUM"
     ) as client:
@@ -809,9 +853,9 @@ def test_thinking_level():
 def test_thoughts_and_thinking_level():
     captured_requests = []
 
-    def mock_handler(request: httpx.Request) -> httpx.Response:
+    def mock_handler(request: http_mock.Request) -> http_mock.Response:
         captured_requests.append(request)
-        return httpx.Response(
+        return http_mock.Response(
             200,
             json={
                 "candidates": [
@@ -827,7 +871,7 @@ def test_thoughts_and_thinking_level():
             },
         )
 
-    transport = httpx.MockTransport(mock_handler)
+    transport = http_mock.MockTransport(mock_handler)
     with GeminiClient(
         api_key="fake-key", transport=transport, thoughts=True, thinking_level="HIGH"
     ) as client:
@@ -905,7 +949,7 @@ def test_cli_thinking_level_camel_case_argument(monkeypatch):
 
 
 def test_compress_history_empty():
-    transport = httpx.MockTransport(lambda r: httpx.Response(200, json={}))
+    transport = http_mock.MockTransport(lambda r: http_mock.Response(200, json={}))
     with GeminiClient(api_key="fake-key", transport=transport) as client:
         res = client.compress_history()
         assert res == "No conversation history to compress."
@@ -913,8 +957,8 @@ def test_compress_history_empty():
 
 
 def test_compress_history_success():
-    def mock_handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
+    def mock_handler(request: http_mock.Request) -> http_mock.Response:
+        return http_mock.Response(
             200,
             json={
                 "candidates": [
@@ -927,7 +971,7 @@ def test_compress_history_success():
             },
         )
 
-    transport = httpx.MockTransport(mock_handler)
+    transport = http_mock.MockTransport(mock_handler)
     with GeminiClient(api_key="fake-key", transport=transport) as client:
         client.history = [
             {"role": "user", "parts": [{"text": "Hello"}]},
@@ -981,7 +1025,7 @@ def test_cli_compress_command(monkeypatch):
 
 
 def test_clear_history():
-    transport = httpx.MockTransport(lambda r: httpx.Response(200, json={}))
+    transport = http_mock.MockTransport(lambda r: http_mock.Response(200, json={}))
     with GeminiClient(api_key="fake-key", transport=transport) as client:
         client.history = [{"role": "user", "parts": [{"text": "hello"}]}]
         client.clear_history()
@@ -1027,7 +1071,7 @@ def test_read_file_with_ranges(tmp_path):
     test_file = tmp_path / "multiline.txt"
     test_file.write_text("Line 1\nLine 2\nLine 3\nLine 4\nLine 5\n", encoding="utf-8")
 
-    transport = httpx.MockTransport(lambda r: httpx.Response(200, json={}))
+    transport = http_mock.MockTransport(lambda r: http_mock.Response(200, json={}))
     with GeminiClient(
         api_key="fake-key", transport=transport, workspace_root=str(tmp_path)
     ) as client:
@@ -1039,7 +1083,7 @@ def test_edit_file_with_ranges(tmp_path):
     test_file = tmp_path / "multiline.txt"
     test_file.write_text("TODO\nLine 2\nTODO\nLine 4\n", encoding="utf-8")
 
-    transport = httpx.MockTransport(lambda r: httpx.Response(200, json={}))
+    transport = http_mock.MockTransport(lambda r: http_mock.Response(200, json={}))
     with GeminiClient(
         api_key="fake-key", transport=transport, workspace_root=str(tmp_path)
     ) as client:
@@ -1061,7 +1105,7 @@ def test_file_mention_with_range_resolution(tmp_path):
     test_file = tmp_path / "multiline.txt"
     test_file.write_text("Line 1\nLine 2\nLine 3\nLine 4\nLine 5\n", encoding="utf-8")
 
-    transport = httpx.MockTransport(lambda r: httpx.Response(200, json={}))
+    transport = http_mock.MockTransport(lambda r: http_mock.Response(200, json={}))
     with GeminiClient(
         api_key="fake-key", transport=transport, workspace_root=str(tmp_path)
     ) as client:

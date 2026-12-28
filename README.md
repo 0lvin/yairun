@@ -1,6 +1,6 @@
 # Another AI Runner CLI (`yairun`)
 
-A lightweight, clean, dependency-light execution engine for autonomous agents and skills with minimal user interaction and interactive clarification prompts, powered by the Google Gemini API (`httpx`).
+A lightweight, clean, dependency-light execution engine for autonomous agents and skills with minimal user interaction and interactive clarification prompts, powered by the Google Gemini API.
 
 ## Installation
 
