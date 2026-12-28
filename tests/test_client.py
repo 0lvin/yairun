@@ -6,6 +6,13 @@ import pytest
 from yairun_cli import GeminiClient
 
 
+@pytest.fixture(autouse=True)
+def disable_aiml_responses(monkeypatch):
+    monkeypatch.setattr(
+        "yairun_cli.client.AIMLManager.respond", lambda self, user_input: ""
+    )
+
+
 def test_missing_api_key(monkeypatch):
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
