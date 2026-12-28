@@ -67,17 +67,21 @@ malformed files are reported; attempting to execute an unknown element raises
 an error. Bot predicates default to empty except `name` (`Nameless`); they can
 be set on `client.aiml_manager.bot_predicates` before calling `reload()`.
 Date locales are not applied. The interpreter is corpus-oriented, not a full
-AIML 1.0.1 implementation.
+AIML 1.0.1 implementation. It also supports selected AIML 2.0 syntax documented
+in [.agents/specs/aiml-supported-subset.md](.agents/specs/aiml-supported-subset.md),
+including category-level topics, `$`, `#`, and `^` matching.
 
 The bundled files have been checked for XML and category structure and for
 whole-file duplicates ignoring comments and formatting. No such duplicates
 were found. They are **not all valid AIML 1.0.1**: the corpus includes
-lowercase or punctuation in pattern expressions, six punctuation-only patterns,
-overlapping categories, and nonstandard extensions. The interpreter normalizes
-the usable expressions and reports categories with empty match paths. Invalid
-wildcard references produce a warning and an empty substitution.
-The audit found 434 nonconforming pattern expressions, 17 `that` expressions,
-and two category occurrences under a nonconforming topic. For example, see
+punctuation and abnormal spacing in pattern expressions, six punctuation-only
+patterns, overlapping categories, and nonstandard extensions. AIML 2.0 and 2.1
+explicitly accept mixed-case patterns, so those expressions were retained.
+The interpreter normalizes usable expressions and reports categories with empty
+match paths. Invalid wildcard references produce a warning and an empty
+substitution.
+The AIML 2.0-format audit found 233 invalid pattern expressions, 4 invalid
+`that` expressions, and one invalid topic name affecting two categories. For example, see
 [biography.aiml](.agents/aiml/biography.aiml),
 [alice.aiml](.agents/aiml/alice.aiml), and
 [badanswer.aiml](.agents/aiml/badanswer.aiml). There are also 497 repeated

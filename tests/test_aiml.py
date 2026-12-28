@@ -37,7 +37,7 @@ def test_aiml_manager_discovery_and_respond(tmp_path):
     manager = AIMLManager(workspace_root=str(tmp_path))
     assert "test.aiml" in [os.path.basename(f) for f in manager.loaded_files]
 
-    # Test exact match responses (case-insensitive usually handled by aiml parser or uppercase patterns)
+    # The AIML parser treats exact patterns as case-insensitive.
     resp = manager.respond("HELLO")
     assert resp == "Hello human! How can I help you today?"
 
@@ -67,7 +67,7 @@ def test_gemini_client_aiml_hit_and_fallback(tmp_path):
         encoding="utf-8",
     )
 
-    def mock_handler(request: http_mock.Request) -> http_mock.Response:
+    def mock_handler(_request: http_mock.Request) -> http_mock.Response:
         """Return a mocked HTTP response for the request."""
         response_data = {
             "candidates": [
@@ -99,12 +99,12 @@ def test_gemini_client_aiml_hit_and_fallback(tmp_path):
         assert client.history[3]["parts"][0]["text"] == "Gemini fallback response"
 
 
-def make_manager(tmp_path, categories):
+def make_manager(tmp_path, categories, version="1.0.1"):
     """Create an AIML manager populated from the supplied categories."""
     aiml_dir = tmp_path / ".agents" / "aiml"
     aiml_dir.mkdir(parents=True)
     (aiml_dir / "rules.aiml").write_text(
-        f'<aiml version="1.0.1">{categories}</aiml>', encoding="utf-8"
+        f'<aiml version="{version}">{categories}</aiml>', encoding="utf-8"
     )
     return AIMLManager(workspace_root=str(tmp_path))
 
@@ -129,6 +129,40 @@ def test_pattern_priority_wildcards_and_normalization(tmp_path):
     assert manager.respond("hello Jean-Luc") == "star Jean-Luc"
     assert manager.respond("pair one and two words") == "two words / one"
     assert manager.respond("hello") == ""
+
+
+def test_aiml_2_zero_wildcards_priority_and_category_topic(tmp_path):
+    """Test AIML 2.0 matching extensions and inline topic syntax."""
+    manager = make_manager(
+        tmp_path,
+        """
+        <category><pattern>HELLO #</pattern><template>sharp <star/></template></category>
+        <category><pattern>_ WORLD</pattern><template>underscore <star/></template></category>
+        <category><pattern>$HELLO WORLD</pattern><template>priority</template></category>
+        <category><pattern>CARE ^ END</pattern><template>caret <star/></template></category>
+        <category><pattern>START</pattern>
+          <template><think><set name="topic">travel</set></think>started</template></category>
+        <category><pattern>WHERE</pattern><topic>TRAVEL</topic>
+          <template>category topic</template></category>
+        """,
+        version="2.0",
+    )
+    assert manager.respond("hello") == "sharp"
+    assert manager.respond("hello world") == "priority"
+    assert manager.respond("hello there") == "sharp there"
+    assert manager.respond("care end") == "caret"
+    assert manager.respond("start") == "started"
+    assert manager.respond("where") == "category topic"
+
+
+def test_aiml_2_1_accepts_mixed_case_patterns(tmp_path):
+    """Test mixed-case pattern syntax clarified by AIML 2.0 and 2.1."""
+    manager = make_manager(
+        tmp_path,
+        "<category><pattern>Who is Here</pattern><template>mixed case</template></category>",
+        version="2.1",
+    )
+    assert manager.respond("WHO IS HERE") == "mixed case"
 
 
 def test_context_predicates_conditions_and_history(tmp_path):
@@ -156,6 +190,27 @@ def test_context_predicates_conditions_and_history(tmp_path):
     assert manager.respond("history") == "yes / Ada known"
     manager.reload()
     assert manager.respond("yes") == "generic"
+
+
+def test_aiml_2_sentence_and_response_history(tmp_path):
+    """Test AIML 2.0 input, request, response and that indexing."""
+    manager = make_manager(
+        tmp_path,
+        """
+        <category><pattern>FIRST</pattern><template>one. two. three.</template></category>
+        <category><pattern>SECOND</pattern>
+          <template><input/>|<input index="2"/>|<request/>|
+            <that/>|<that index="1,2"/>|<response/>. final.</template>
+        </category>
+        <category><pattern>PAIR * *</pattern>
+          <template><star/>|<star index="2"/></template></category>
+        """,
+    )
+    assert manager.respond("first") == "one. two. three."
+    assert manager.respond("second") == (
+        "second|first|second| three|two|one. two. three.. final."
+    )
+    assert manager.respond("pair one two three") == "one|two three"
 
 
 def test_reductions_template_processing_and_inline_learning(tmp_path):
