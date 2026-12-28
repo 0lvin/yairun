@@ -325,7 +325,6 @@ def test_cli_conversation_mode(monkeypatch, capsys):
 
         def __exit__(self, *args):
             """Leave the test double context manager."""
-            pass
 
     monkeypatch.setattr("yairun_cli.cli.GeminiClient", MockGeminiClient)
     monkeypatch.setattr("sys.argv", ["yairun"])
@@ -789,7 +788,6 @@ def test_cli_log_level_argument(monkeypatch):
 
         def __exit__(self, *args):
             """Leave the test double context manager."""
-            pass
 
     monkeypatch.setattr("yairun_cli.cli.GeminiClient", MockGeminiClient)
 
@@ -974,7 +972,6 @@ def test_cli_thinking_level_argument(monkeypatch):
 
         def __exit__(self, *args):
             """Leave the test double context manager."""
-            pass
 
     monkeypatch.setattr("yairun_cli.cli.GeminiClient", MockGeminiClient)
     monkeypatch.setattr("sys.argv", ["yairun", "Hello", "--thinking-level", "HIGH"])
@@ -1011,7 +1008,6 @@ def test_cli_thinking_level_camel_case_argument(monkeypatch):
 
         def __exit__(self, *args):
             """Leave the test double context manager."""
-            pass
 
     monkeypatch.setattr("yairun_cli.cli.GeminiClient", MockGeminiClient)
     monkeypatch.setattr("sys.argv", ["yairun", "Hello", "--thinkingLevel", "LOW"])
@@ -1099,7 +1095,6 @@ def test_cli_compress_command(monkeypatch):
 
         def __exit__(self, *args):
             """Leave the test double context manager."""
-            pass
 
     monkeypatch.setattr("yairun_cli.cli.GeminiClient", MockGeminiClient)
     monkeypatch.setattr("sys.argv", ["yairun"])
@@ -1151,7 +1146,6 @@ def test_cli_clear_command(monkeypatch):
 
         def __exit__(self, *args):
             """Leave the test double context manager."""
-            pass
 
     monkeypatch.setattr("yairun_cli.cli.GeminiClient", MockGeminiClient)
     monkeypatch.setattr("sys.argv", ["yairun"])

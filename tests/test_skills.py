@@ -151,7 +151,6 @@ def test_cli_skills_commands(monkeypatch, capsys, tmp_path):
 
         def __exit__(self, *args):
             """Leave the test double context manager."""
-            pass
 
     monkeypatch.setattr("yairun_cli.cli.GeminiClient", MockGeminiClient)
     monkeypatch.setattr("sys.argv", ["yairun"])
