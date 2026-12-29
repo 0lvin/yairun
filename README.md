@@ -37,6 +37,7 @@ yairun "Write a haiku about coding." --temperature 0.5
 
 ### Conversation Mode, File Reading Tool, Skills, & Sub-Agents Support
 - **Conversation Mode:** Run `yairun` without a prompt to start an interactive multi-turn conversation session. Type `exit`, `quit`, or `q` to stop.
+- **Tool calls:** When a model response requests multiple tools, the client executes them in order and returns all results together before requesting the next response.
 - **File Reading Tool (`@filename`):** Mention any file in your prompt (e.g., `yairun "Summarize @README.md"`) to automatically read and include the file content securely with workspace containment validation. The engine announces tool execution (`[Tool: Reading file ...]`).
 - **Skills Support & `/skills` Commands:** `yairun` discovers workspace `SKILL.md` files under `.agents/`, `.agents/skills/`, and `skills/`; later directories take precedence by name. In conversation mode, use `/skills` slash commands:
   - `/skills` or `/skills list`: List all available workspace skills and their statuses.

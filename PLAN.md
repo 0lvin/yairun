@@ -48,10 +48,9 @@ yairun/
 To evolve the client into an autonomous agent capable of multi-step execution, tool invocation, and skill loading, the following roadmap components are required:
 
 ### A. Function Calling & Tool Use (`yairun_cli/client.py`) (Partially implemented)
-- **Implemented:** Static tool declarations are sent in the Gemini payload; local file, search, shell, script, skill, and agent functions are dispatched by name.
+- **Implemented:** Static tool declarations are sent in the Gemini payload; local file, search, shell, script, skill, and agent functions are dispatched by name. Every function call in a model turn is executed in order, and corresponding responses retain call IDs while model parts and thought signatures are preserved.
 - **Planned:** Add a registry and schema generation from functions, configurable tool policies, and `tool_config` support.
 - **Planned:** Add `/tools` and `/tools desc` commands to inspect available tools and descriptions.
-- **Planned:** Process every function call in a model response and return a corresponding result for each, preserving API-required message and signature metadata.
 
 ### B. Multi-Turn Conversation History & State (`yairun_cli/client.py`) (Partially implemented)
 - **Implemented:** `GeminiClient.chat` retains conversation history; `/clear` resets it and `/compress` manually summarizes it.
@@ -109,6 +108,6 @@ To evolve the client into an autonomous agent capable of multi-step execution, t
 ## 4. Verification Priorities
 
 1. Cover skill resource paths and permission controls.
-2. Cover multiple tool calls, errors, approval decisions, timeouts, path-prefix collisions, and symlink escapes.
+2. Expand coverage for tool errors, approval decisions, timeouts, path-prefix collisions, and symlink escapes.
 3. Expand coverage when adding full YAML skill formats.
 4. If tool-enabled delegation is implemented, verify permission enforcement and sandbox boundaries.

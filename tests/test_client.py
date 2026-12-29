@@ -406,6 +406,200 @@ def test_function_calling_read_file(tmp_path):
         assert calls == 2
 
 
+def test_multiple_function_calls_preserve_order_and_metadata(tmp_path):
+    """Return all tool results together and preserve the original model parts."""
+    skill_dir = tmp_path / "skills" / "expert"
+    skill_dir.mkdir(parents=True)
+    (skill_dir / "SKILL.md").write_text("Expert instructions.", encoding="utf-8")
+    agent_dir = tmp_path / "agents"
+    agent_dir.mkdir()
+    (agent_dir / "reviewer.md").write_text("Reviewer instructions.", encoding="utf-8")
+    parts = [
+        {"text": "Using tools."},
+        {
+            "functionCall": {
+                "id": "write-1",
+                "name": "write_file",
+                "args": {"file_path": "data.txt", "content": "first"},
+            },
+            "thoughtSignature": "signature",
+        },
+        {
+            "functionCall": {
+                "id": "read-1",
+                "name": "read_file",
+                "args": {"file_path": "data.txt"},
+            }
+        },
+        {
+            "functionCall": {
+                "id": "read-2",
+                "name": "read_file",
+                "args": {"file_path": "missing.txt"},
+            }
+        },
+        {"functionCall": {"name": "activate_skill", "args": {"name": "expert"}}},
+        {"functionCall": {"name": "activate_agent", "args": {"name": "reviewer"}}},
+    ]
+    calls = 0
+
+    def mock_handler(request: http_mock.Request) -> http_mock.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return http_mock.Response(
+                200, json={"candidates": [{"content": {"parts": parts}}]}
+            )
+        body = json_module.loads(request.read())
+        assert body["contents"][-2] == {"role": "model", "parts": parts}
+        responses = body["contents"][-1]
+        assert responses["role"] == "user"
+        results = [part["functionResponse"] for part in responses["parts"]]
+        assert [result.get("id") for result in results] == [
+            "write-1",
+            "read-1",
+            "read-2",
+            None,
+            None,
+        ]
+        assert results[0]["response"]["success"]
+        assert results[1]["response"]["content"] == "first"
+        assert "File not found" in results[2]["response"]["error"]
+        assert results[3]["response"]["activated_skill"] == "expert"
+        assert results[4]["response"]["activated_agent"] == "reviewer"
+        instruction = body["systemInstruction"]["parts"][0]["text"]
+        assert "Expert instructions." in instruction
+        assert "Reviewer instructions." in instruction
+        return http_mock.Response(
+            200, json={"candidates": [{"content": {"parts": [{"text": "Done."}]}}]}
+        )
+
+    client = GeminiClient(
+        api_key="fake-key",
+        transport=http_mock.MockTransport(mock_handler),
+        workspace_root=str(tmp_path),
+    )
+    assert client.chat("Use several tools") == "Done."
+    assert calls == 2
+
+
+def test_multiple_function_calls_report_invalid_arguments_and_continue(tmp_path):
+    """Invalid and unknown calls return errors without suppressing later calls."""
+    target = tmp_path / "data.txt"
+    target.write_text("unchanged", encoding="utf-8")
+    calls = 0
+
+    def mock_handler(request: http_mock.Request) -> http_mock.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return http_mock.Response(
+                200,
+                json={
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [
+                                    {"functionCall": {"name": "read_file", "args": []}},
+                                    {
+                                        "functionCall": {
+                                            "name": "write_file",
+                                            "args": {"file_path": "data.txt"},
+                                        }
+                                    },
+                                    {
+                                        "functionCall": {
+                                            "name": "read_file",
+                                            "args": {"file_path": 42},
+                                        }
+                                    },
+                                    {"functionCall": {"name": "unknown", "args": {}}},
+                                    {
+                                        "functionCall": {
+                                            "name": "read_file",
+                                            "args": {"file_path": "data.txt"},
+                                        }
+                                    },
+                                ]
+                            }
+                        }
+                    ]
+                },
+            )
+        responses = json_module.loads(request.read())["contents"][-1]["parts"]
+        results = [part["functionResponse"]["response"] for part in responses]
+        assert "must be an object" in results[0]["error"]
+        assert "Missing required arguments" in results[1]["error"]
+        assert "must be string" in results[2]["error"]
+        assert "Unknown function" in results[3]["error"]
+        assert results[4]["content"] == "unchanged"
+        return http_mock.Response(
+            200, json={"candidates": [{"content": {"parts": [{"text": "Done."}]}}]}
+        )
+
+    client = GeminiClient(
+        api_key="fake-key",
+        transport=http_mock.MockTransport(mock_handler),
+        workspace_root=str(tmp_path),
+    )
+    assert client.chat("Use several tools") == "Done."
+    assert target.read_text(encoding="utf-8") == "unchanged"
+    assert calls == 2
+
+
+def test_invalid_function_call_metadata_does_not_execute_batch(tmp_path):
+    """Reject an unmatchable call before any calls in the batch execute."""
+    parts = [
+        {
+            "functionCall": {
+                "name": "write_file",
+                "args": {"file_path": "data.txt", "content": "written"},
+            }
+        },
+        {"functionCall": {"args": {}}},
+    ]
+
+    def mock_handler(_request: http_mock.Request) -> http_mock.Response:
+        return http_mock.Response(
+            200, json={"candidates": [{"content": {"parts": parts}}]}
+        )
+
+    client = GeminiClient(
+        api_key="fake-key",
+        transport=http_mock.MockTransport(mock_handler),
+        workspace_root=str(tmp_path),
+    )
+    with pytest.raises(ValueError, match="Invalid function call"):
+        client.chat("Use several tools")
+    assert not (tmp_path / "data.txt").exists()
+    assert not client.history
+
+
+def test_invalid_later_batch_preserves_previous_tool_results(tmp_path):
+    """A malformed subsequent batch does not remove earlier tool responses."""
+    calls = 0
+
+    def mock_handler(_request: http_mock.Request) -> http_mock.Response:
+        nonlocal calls
+        calls += 1
+        call = {"name": "list_directory", "args": {}} if calls == 1 else {"args": {}}
+        return http_mock.Response(
+            200,
+            json={"candidates": [{"content": {"parts": [{"functionCall": call}]}}]},
+        )
+
+    client = GeminiClient(
+        api_key="fake-key",
+        transport=http_mock.MockTransport(mock_handler),
+        workspace_root=str(tmp_path),
+    )
+    with pytest.raises(ValueError, match="Invalid function call"):
+        client.chat("Use tools")
+    assert (
+        client.history[-1]["parts"][0]["functionResponse"]["name"] == "list_directory"
+    )
+
+
 def test_function_calling_write_file(tmp_path):
     """Test function calling write file."""
     calls = 0

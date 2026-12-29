@@ -256,6 +256,31 @@ TOOLS = {
 }
 
 
+def _validate_function_arguments(name: str, args: Any, parameters: dict) -> str | None:
+    """Validate function arguments against the declared tool schema."""
+    if not isinstance(args, dict):
+        return f"Arguments for {name} must be an object."
+    missing = [key for key in parameters["required"] if key not in args]
+    if missing:
+        return f"Missing required arguments for {name}: {', '.join(missing)}"
+    unknown = [key for key in args if key not in parameters["properties"]]
+    if unknown:
+        return f"Unexpected arguments for {name}: {', '.join(unknown)}"
+    types = {"string": str, "integer": int, "boolean": bool, "array": list}
+    for key, schema in parameters["properties"].items():
+        if key not in args:
+            continue
+        value = args[key]
+        expected = schema["type"]
+        if not isinstance(value, types[expected]) or (
+            expected == "integer" and isinstance(value, bool)
+        ):
+            return f"Argument {key} for {name} must be {expected}."
+        if expected == "array" and not all(isinstance(item, str) for item in value):
+            return f"Argument {key} for {name} must contain strings."
+    return None
+
+
 class GeminiClient:
     """
     A minimal, robust Python client for the Google Gemini API built with urllib.
@@ -512,6 +537,39 @@ class GeminiClient:
             KeyError,
         ) as error:
             return {"error": f"Delegated agent failed: {error}"}
+
+    def _execute_function_call(
+        self, name: str, args: Any, temperature: float
+    ) -> dict[str, Any]:
+        """Validate and dispatch one model-requested function call."""
+        declaration = next(
+            (tool for tool in TOOLS["functionDeclarations"] if tool["name"] == name),
+            None,
+        )
+        if declaration is None:
+            return {"error": f"Unknown function: {name}"}
+        error = _validate_function_arguments(name, args, declaration["parameters"])
+        if error:
+            return {"error": error}
+        handlers: dict[str, Callable[..., dict[str, Any]]] = {
+            "read_file": self._execute_read_file,
+            "write_file": self._execute_write_file,
+            "edit_file": self._execute_edit_file,
+            "apply_patch": self._execute_apply_patch,
+            "list_directory": self._execute_list_directory,
+            "search_files": self._execute_search_files,
+            "run_shell_command": self._execute_run_shell_command,
+            "execute_script": self._execute_execute_script,
+            "activate_skill": self._execute_activate_skill,
+            "activate_agent": self._execute_activate_agent,
+            "delegate_agent": self._execute_delegate_agent,
+        }
+        handler = handlers.get(name)
+        if handler is None:
+            return {"error": f"Function is not implemented: {name}"}
+        if name == "delegate_agent":
+            return handler(**args, temperature=temperature)
+        return handler(**args)
 
     def _execute_read_file(
         self,
@@ -1185,7 +1243,8 @@ class GeminiClient:
             return ""
 
         # Append user message to history for Gemini API
-        self.history.append({"role": "user", "parts": [{"text": processed_prompt}]})
+        user_message = {"role": "user", "parts": [{"text": processed_prompt}]}
+        self.history.append(user_message)
 
         url = f"{self.base_url}/models/{self.model}:generateContent"
         params = {"key": self.api_key}
@@ -1276,95 +1335,30 @@ class GeminiClient:
             content = candidates[0].get("content", {})
             parts = content.get("parts", [])
 
-            # Check if model requested a function call
-            function_call_part = None
-            for p in parts:
-                if "functionCall" in p:
-                    function_call_part = p
-                    break
+            function_calls = [p["functionCall"] for p in parts if "functionCall" in p]
+            if function_calls:
+                if any(
+                    not isinstance(call, dict)
+                    or not isinstance(call.get("name"), str)
+                    or not call["name"]
+                    or ("id" in call and not isinstance(call["id"], str))
+                    for call in function_calls
+                ):
+                    if self.history and self.history[-1] is user_message:
+                        self.history.pop()
+                    raise ValueError("Invalid function call in model response")
 
-            if function_call_part:
-                fc = function_call_part["functionCall"]
-                func_name = fc.get("name")
-                func_args = fc.get("args", {})
-
-                # Append model turn with full parts (including thoughts if any) to history
-                self.history.append({"role": "model", "parts": parts})
-
-                if func_name == "read_file":
-                    tool_result = self._execute_read_file(
-                        func_args.get("file_path", ""),
-                        func_args.get("start_line"),
-                        func_args.get("end_line"),
+                self.history.append({**content, "role": "model"})
+                responses = []
+                for call in function_calls:
+                    result = self._execute_function_call(
+                        call["name"], call.get("args", {}), temperature
                     )
-                elif func_name == "write_file":
-                    tool_result = self._execute_write_file(
-                        func_args.get("file_path", ""),
-                        func_args.get("content", ""),
-                    )
-                elif func_name == "edit_file":
-                    tool_result = self._execute_edit_file(
-                        func_args.get("file_path", ""),
-                        func_args.get("old_string", ""),
-                        func_args.get("new_string", ""),
-                        func_args.get("allow_multiple", False),
-                        func_args.get("start_line"),
-                        func_args.get("end_line"),
-                    )
-                elif func_name == "apply_patch":
-                    tool_result = self._execute_apply_patch(
-                        func_args.get("patch_content", "")
-                    )
-                elif func_name == "list_directory":
-                    tool_result = self._execute_list_directory(
-                        func_args.get("dir_path", ".")
-                    )
-                elif func_name == "search_files":
-                    tool_result = self._execute_search_files(
-                        func_args.get("pattern", ""),
-                        func_args.get("dir_path", "."),
-                    )
-                elif func_name == "run_shell_command":
-                    tool_result = self._execute_run_shell_command(
-                        func_args.get("command", "")
-                    )
-                elif func_name == "execute_script":
-                    tool_result = self._execute_execute_script(
-                        func_args.get("script_path", ""),
-                        func_args.get("args", None),
-                    )
-                elif func_name == "activate_skill":
-                    tool_result = self._execute_activate_skill(
-                        func_args.get("name", "")
-                    )
-                elif func_name == "activate_agent":
-                    tool_result = self._execute_activate_agent(
-                        func_args.get("name", "")
-                    )
-                elif func_name == "delegate_agent":
-                    tool_result = self._execute_delegate_agent(
-                        func_args.get("name", ""),
-                        func_args.get("task", ""),
-                        temperature,
-                    )
-                else:
-                    tool_result = {"error": f"Unknown function: {func_name}"}
-
-                # Append function response turn to history
-                self.history.append(
-                    {
-                        "role": "user",
-                        "parts": [
-                            {
-                                "functionResponse": {
-                                    "name": func_name,
-                                    "response": tool_result,
-                                }
-                            }
-                        ],
-                    }
-                )
-                # Continue loop to send tool output back to model
+                    function_response = {"name": call["name"], "response": result}
+                    if "id" in call:
+                        function_response["id"] = call["id"]
+                    responses.append({"functionResponse": function_response})
+                self.history.append({"role": "user", "parts": responses})
                 continue
 
             # Standard text response
