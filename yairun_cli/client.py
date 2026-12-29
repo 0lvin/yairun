@@ -160,7 +160,7 @@ TOOLS = {
         },
         {
             "name": "search_files",
-            "description": "Search for a regular expression pattern within file contents in the workspace.",
+            "description": "Search for a regular expression pattern within file contents in the workspace (optionally with limit and offset).",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -171,6 +171,14 @@ TOOLS = {
                     "dir_path": {
                         "type": "string",
                         "description": "Optional subdirectory to search within relative to workspace root.",
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "Optional maximum number of matches to return (defaults to 100).",
+                    },
+                    "offset": {
+                        "type": "integer",
+                        "description": "Optional 0-based offset of matches to start returning from (defaults to 0).",
                     },
                 },
                 "required": ["pattern"],
@@ -830,10 +838,15 @@ class GeminiClient:
             return {"error": f"Failed to list directory '{dir_path}': {e}"}
 
     def _execute_search_files(
-        self, pattern: str, dir_path: str = "."
+        self,
+        pattern: str,
+        dir_path: str = ".",
+        limit: int | None = None,
+        offset: int | None = None,
     ) -> dict[str, Any]:
         """
-        Executes the search_files tool (grep search) within the workspace root.
+        Executes the search_files tool (grep search) within the workspace root,
+        supporting optional limit and offset.
         """
         abs_path = os.path.normpath(os.path.join(self.workspace_root, dir_path))
         if not abs_path.startswith(self.workspace_root):
@@ -843,9 +856,15 @@ class GeminiClient:
         if not os.path.exists(abs_path) or not os.path.isdir(abs_path):
             return {"error": f"Directory not found: {dir_path}"}
         try:
-            print(f"[Tool Execution: search_files('{pattern}', '{dir_path}')]")
+            print(
+                f"[Tool Execution: search_files('{pattern}', '{dir_path}'{f', limit={limit}' if limit is not None else ''}{f', offset={offset}' if offset is not None else ''})]"
+            )
             regex = re.compile(pattern)
-            matches = []
+            all_matches = []
+            max_limit = limit if limit is not None else 100
+            start_offset = offset if offset is not None else 0
+            needed_count = start_offset + max_limit
+
             for root, _, files in os.walk(abs_path):
                 if any(
                     part.startswith(".")
@@ -862,19 +881,21 @@ class GeminiClient:
                         ) as f:
                             for line_num, line in enumerate(f, 1):
                                 if regex.search(line):
-                                    matches.append(
+                                    all_matches.append(
                                         {
                                             "file_path": rel_path,
                                             "line_number": line_num,
                                             "line": line.strip(),
                                         }
                                     )
-                                    if len(matches) >= 100:
+                                    if len(all_matches) >= needed_count:
                                         break
                     except Exception:
                         pass
-                    if len(matches) >= 100:
+                    if len(all_matches) >= needed_count:
                         break
+
+            matches = all_matches[start_offset : start_offset + max_limit]
             return {"pattern": pattern, "matches": matches}
         except Exception as e:
             return {"error": f"Failed to search files: {e}"}
@@ -1297,7 +1318,7 @@ class GeminiClient:
                     response.raise_for_status()
                     response_data = response.json()
                     logger.debug(
-                        "Response %s bytes delay:\n%s",
+                        "Response %s bytes delay %s:\n%s",
                         len(json.dumps(response_data, indent=2)),
                         backoff,
                         json.dumps(response_data, indent=2),

@@ -1406,3 +1406,20 @@ def test_file_mention_with_range_resolution(tmp_path):
         assert "Line 2\nLine 3\n" in enriched
         assert "Line 1" not in enriched
         assert "Line 4" not in enriched
+
+
+def test_search_files_with_limit_offset(tmp_path):
+    """Test search files with limit and offset."""
+    search_file = tmp_path / "search_test.txt"
+    search_file.write_text(
+        "match 1\nmatch 2\nmatch 3\nmatch 4\nmatch 5\n", encoding="utf-8"
+    )
+
+    transport = http_mock.MockTransport(lambda r: http_mock.Response(200, json={}))
+    with GeminiClient(
+        api_key="fake-key", transport=transport, workspace_root=str(tmp_path)
+    ) as client:
+        res = client._execute_search_files("match", limit=2, offset=1)
+        assert len(res["matches"]) == 2
+        assert res["matches"][0]["line"] == "match 2"
+        assert res["matches"][1]["line"] == "match 3"
