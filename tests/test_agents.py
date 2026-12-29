@@ -498,3 +498,19 @@ def test_delegation_rejects_tool_calls_and_incomplete_results(tmp_path):
         ("missing", "task", None, "not found"),
     ):
         run_case(*case)
+
+
+def test_investigate_codebase_programmatic(tmp_path):
+    """Test programmatic investigate_codebase tool execution."""
+    test_file = tmp_path / "test_effects.c"
+    test_file.write_text(
+        "void E_LoadEffects(void) { /* effects library */ }\n", encoding="utf-8"
+    )
+
+    client = GeminiClient(api_key="fake-key", workspace_root=str(tmp_path))
+    res = client._execute_investigate_codebase("effects library")
+    assert res["success"] is True
+    assert res["query"] == "effects library"
+    assert "Codebase Investigation Report" in res["report"]
+    assert "test_effects.c" in res["report"]
+    client.close()

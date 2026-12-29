@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -260,6 +261,20 @@ TOOLS = {
                 "required": ["name", "task"],
             },
         },
+        {
+            "name": "investigate_codebase",
+            "description": "Investigate a codebase problem, bug root-cause, or architectural question using the codebase_investigator agent, returning a structured summary report.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "The investigation query, bug description, or architectural question.",
+                    }
+                },
+                "required": ["query"],
+            },
+        },
     ]
 }
 
@@ -314,6 +329,7 @@ class GeminiClient:
         initial_backoff: float = 1.0,
         transport: HttpTransport | None = None,
         workspace_root: str | None = None,
+        temp_dir: str | None = None,
         thoughts: bool = False,
         thinking_level: str | int | None = None,
         thinkingLevel: str | int | None = None,
@@ -345,6 +361,7 @@ class GeminiClient:
         self.max_retries = max_retries
         self.initial_backoff = initial_backoff
         self.workspace_root = os.path.abspath(workspace_root or os.getcwd())
+        self.temp_dir = temp_dir or os.getenv("YAIRUN_TEMP_DIR") or "/tmp"
         self.thoughts = thoughts
         self.thinking_level = (
             thinking_level if thinking_level is not None else thinkingLevel
@@ -402,7 +419,7 @@ class GeminiClient:
         """
         tool_announcement = (
             "System Tool Capability: You have access to built-in tools for file system and execution: "
-            "'read_file', 'write_file', 'edit_file', 'apply_patch', 'list_directory', 'search_files', 'run_shell_command', 'execute_script', 'activate_skill', 'activate_agent', and 'delegate_agent'. "
+            "'read_file', 'write_file', 'edit_file', 'apply_patch', 'list_directory', 'search_files', 'run_shell_command', 'execute_script', 'activate_skill', 'activate_agent', 'delegate_agent', and 'investigate_codebase'. "
             "You can call these functions to work in the workspace, activate instructions, or delegate a text-only task."
         )
         parts = [tool_announcement]
@@ -546,6 +563,92 @@ class GeminiClient:
         ) as error:
             return {"error": f"Delegated agent failed: {error}"}
 
+    def _execute_investigate_codebase(self, query: str) -> dict[str, Any]:
+        """
+        Programmatically investigate codebase issues by searching files for query terms
+        and inspecting recent git history, without calling an LLM.
+        """
+        if not isinstance(query, str) or not query.strip():
+            return {"error": "Query must be a non-empty string."}
+        print(f"[Tool Execution: investigate_codebase('{query}')]")
+
+        report_parts = [f"# Codebase Investigation Report for: {query}\n"]
+
+        # 1. Git history / status
+        try:
+            import subprocess
+
+            git_log = subprocess.run(
+                ["git", "log", "-n", "5", "--oneline"],
+                capture_output=True,
+                text=True,
+                cwd=self.workspace_root,
+                timeout=5,
+            )
+            if git_log.returncode == 0 and git_log.stdout.strip():
+                report_parts.append("## Recent Git Commits")
+                report_parts.append("```text\n" + git_log.stdout.strip() + "\n```\n")
+
+            git_diff_stat = subprocess.run(
+                ["git", "diff", "HEAD~1", "--stat"],
+                capture_output=True,
+                text=True,
+                cwd=self.workspace_root,
+                timeout=5,
+            )
+            if git_diff_stat.returncode == 0 and git_diff_stat.stdout.strip():
+                report_parts.append("## Recent Changes (HEAD~1 --stat)")
+                report_parts.append(
+                    "```text\n" + git_diff_stat.stdout.strip() + "\n```\n"
+                )
+        except Exception:
+            pass
+
+        # 2. Search files for query terms
+        search_results = []
+        try:
+            terms = [t for t in re.findall(r"\w+", query) if len(t) > 2]
+            if not terms:
+                terms = [query.strip()]
+
+            for term in terms[:3]:
+                search_res = self._execute_search_files(
+                    pattern=term, dir_path=".", limit=10
+                )
+                if search_res.get("matches"):
+                    search_results.extend(search_res["matches"])
+        except Exception:
+            search_results = []
+
+        if search_results:
+            report_parts.append("## Code Search Matches")
+            seen = set()
+            count = 0
+            for m in search_results:
+                key = (m["file_path"], m["line_number"])
+                if key in seen:
+                    continue
+                seen.add(key)
+                report_parts.append(
+                    f"- **{m['file_path']}:{m['line_number']}** - `{m['line']}`"
+                )
+                count += 1
+                if count >= 30:
+                    report_parts.append("\n*(Results truncated to 30 matches)*")
+                    break
+            report_parts.append("")
+        else:
+            report_parts.append(
+                "## Code Search Matches\nNo matching code patterns found for query terms.\n"
+            )
+
+        report = "\n".join(report_parts)
+        return {
+            "success": True,
+            "query": query,
+            "report": report,
+        }
+
     def _execute_function_call(
         self, name: str, args: Any, temperature: float
     ) -> dict[str, Any]:
@@ -571,6 +674,7 @@ class GeminiClient:
             "activate_skill": self._execute_activate_skill,
             "activate_agent": self._execute_activate_agent,
             "delegate_agent": self._execute_delegate_agent,
+            "investigate_codebase": self._execute_investigate_codebase,
         }
         handler = handlers.get(name)
         if handler is None:
@@ -969,10 +1073,46 @@ class GeminiClient:
                 full_stderr,
             )
 
+            os.makedirs(self.temp_dir, exist_ok=True)
+            stdout_file_fd, stdout_file_path = tempfile.mkstemp(
+                dir=self.temp_dir, prefix="shell_stdout_", suffix=".log"
+            )
+            os.close(stdout_file_fd)
+            with open(stdout_file_path, "w", encoding="utf-8") as f:
+                f.write(full_stdout)
+
+            stderr_file_fd, stderr_file_path = tempfile.mkstemp(
+                dir=self.temp_dir, prefix="shell_stderr_", suffix=".log"
+            )
+            os.close(stderr_file_fd)
+            with open(stderr_file_path, "w", encoding="utf-8") as f:
+                f.write(full_stderr)
+
+            def _truncate_stream(text: str, file_path: str) -> tuple[str, bool]:
+                lines = text.splitlines(keepends=True)
+                if len(lines) <= 200:
+                    return text, False
+                head = "".join(lines[:100])
+                tail = "".join(lines[-100:])
+                omitted = len(lines) - 200
+                truncation_msg = f"\n[... Output truncated: {omitted} lines omitted (100 head / 100 tail shown). Full output saved to {file_path} ...]\n"
+                return head + truncation_msg + tail, True
+
+            truncated_stdout, stdout_truncated = _truncate_stream(
+                full_stdout, stdout_file_path
+            )
+            truncated_stderr, stderr_truncated = _truncate_stream(
+                full_stderr, stderr_file_path
+            )
+
             return {
                 "exit_code": returncode,
-                "stdout": full_stdout,
-                "stderr": full_stderr,
+                "stdout": truncated_stdout,
+                "stderr": truncated_stderr,
+                "stdout_file": stdout_file_path,
+                "stderr_file": stderr_file_path,
+                "stdout_truncated": stdout_truncated,
+                "stderr_truncated": stderr_truncated,
             }
         except Exception as e:
             return {"error": f"Failed to execute shell command '{command}': {e}"}
