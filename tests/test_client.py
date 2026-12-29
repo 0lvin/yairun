@@ -235,7 +235,7 @@ def test_rate_limit_retry_with_response_delay(monkeypatch):
         assert res == "Success!"
         assert attempts == 3
         assert 5.0 in slept_durations
-        assert 2.5 in slept_durations
+        assert 11.0 in slept_durations
 
 
 def test_rate_limit_retry_exhaustion():

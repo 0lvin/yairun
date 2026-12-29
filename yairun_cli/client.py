@@ -1125,7 +1125,7 @@ class GeminiClient:
         retry_after = response.headers.get("retry-after")
         if retry_after:
             try:
-                return float(retry_after)
+                return max(fallback_backoff + 1, float(retry_after))
             except ValueError:
                 pass
 
@@ -1141,7 +1141,7 @@ class GeminiClient:
                 if retry_delay_str:
                     match = re.search(r"([0-9\.]+)", str(retry_delay_str))
                     if match:
-                        return float(match.group(1))
+                        return max(fallback_backoff + 1, float(match.group(1)))
 
             # Parse retry duration from error message text
             message = error.get("message", "")
@@ -1149,7 +1149,7 @@ class GeminiClient:
                 r"retry\s+(?:in|after)\s+([0-9\.]+)\s*s?", message, re.IGNORECASE
             )
             if match:
-                return float(match.group(1))
+                return max(fallback_backoff + 1, float(match.group(1)))
         except Exception:
             pass
 
@@ -1277,27 +1277,37 @@ class GeminiClient:
 
             for attempt in range(self.max_retries + 1):
                 try:
-                    logger.debug("Requested:\n%s", json.dumps(payload, indent=2))
+                    logger.debug(
+                        "Requested %s bytes delay %s:\n%s",
+                        len(json.dumps(payload, indent=2)),
+                        backoff,
+                        json.dumps(payload, indent=2),
+                    )
                     response = self._post_json(url, params, payload)
 
                     if (
                         self._is_rate_limit_error(response)
                         and attempt < self.max_retries
                     ):
-                        delay = self._get_retry_delay(response, backoff)
-                        time.sleep(delay)
+                        backoff = self._get_retry_delay(response, backoff)
+                        time.sleep(backoff)
                         backoff *= 2
                         continue
 
                     response.raise_for_status()
                     response_data = response.json()
-                    logger.debug("Response:\n%s", json.dumps(response_data, indent=2))
+                    logger.debug(
+                        "Response %s bytes delay:\n%s",
+                        len(json.dumps(response_data, indent=2)),
+                        backoff,
+                        json.dumps(response_data, indent=2),
+                    )
                     break
 
                 except urllib.error.HTTPError as e:
+                    logger.exception("Call faildd on %s retry", attempt)
                     last_exception = e
                     error_body = e.read().decode("utf-8", errors="replace")
-                    print(f"\nAPI Error Response text: {error_body}", file=sys.stderr)
                     if (
                         self._is_rate_limit_error(response)
                         and attempt < self.max_retries
@@ -1306,6 +1316,7 @@ class GeminiClient:
                         time.sleep(delay)
                         backoff *= 2
                         continue
+                    print(f"\nAPI Error Response text: {error_body}", file=sys.stderr)
                     if attempt >= self.max_retries:
                         if self.history and self.history[-1].get("role") == "user":
                             self.history.pop()
