@@ -1,9 +1,11 @@
 """Gemini API client with workspace tools, skills, and agent support."""
 
+import fnmatch
 import io
 import json
 import logging
 import os
+import pathlib
 import re
 import sys
 import tempfile
@@ -161,7 +163,7 @@ TOOLS = {
         },
         {
             "name": "search_files",
-            "description": "Search for a regular expression pattern within file contents in the workspace (optionally with limit and offset).",
+            "description": "Search for a regular expression pattern within file contents in the workspace (optionally with limit, offset, and ignore_files).",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -180,6 +182,10 @@ TOOLS = {
                     "offset": {
                         "type": "integer",
                         "description": "Optional 0-based offset of matches to start returning from (defaults to 0).",
+                    },
+                    "ignore_files": {
+                        "type": "boolean",
+                        "description": "Optional boolean to ignore files mentioned in .gitignore and in .git folder (defaults to true).",
                     },
                 },
                 "required": ["pattern"],
@@ -302,6 +308,58 @@ def _validate_function_arguments(name: str, args: Any, parameters: dict) -> str 
         if expected == "array" and not all(isinstance(item, str) for item in value):
             return f"Argument {key} for {name} must contain strings."
     return None
+
+
+def _load_gitignore(workspace_root: str) -> list[str]:
+    patterns = []
+    gitignore_path = os.path.join(workspace_root, ".gitignore")
+    if os.path.exists(gitignore_path):
+        try:
+            with open(gitignore_path, "r", encoding="utf-8") as f:
+                for line in f:
+                    line = line.strip()
+                    if line and not line.startswith("#"):
+                        patterns.append(line)
+        except Exception:
+            pass
+    return patterns
+
+
+def _is_ignored(rel_path: str, patterns: list[str]) -> bool:
+    parts = pathlib.Path(rel_path).parts
+
+    # Always ignore .git folder and its contents
+    if ".git" in parts or any(p.startswith(".git") for p in parts):
+        return True
+
+    for pat in patterns:
+        clean_pat = pat.rstrip("/")
+        if not clean_pat:
+            continue
+
+        if "/" not in clean_pat:
+            if fnmatch.fnmatch(os.path.basename(rel_path), clean_pat):
+                return True
+            if any(fnmatch.fnmatch(part, clean_pat) for part in parts):
+                return True
+        else:
+            if clean_pat.startswith("/"):
+                match_pat = clean_pat[1:]
+            else:
+                match_pat = clean_pat
+
+            if fnmatch.fnmatch(rel_path, match_pat) or fnmatch.fnmatch(
+                rel_path, "*/" + match_pat
+            ):
+                return True
+            path_obj = pathlib.Path(rel_path)
+            for parent in path_obj.parents:
+                if str(parent) != "." and (
+                    fnmatch.fnmatch(str(parent), match_pat)
+                    or fnmatch.fnmatch(parent.name, clean_pat)
+                ):
+                    return True
+    return False
 
 
 class GeminiClient:
@@ -953,10 +1011,14 @@ class GeminiClient:
         dir_path: str = ".",
         limit: int | None = None,
         offset: int | None = None,
+        ignore_files: bool | None = None,
+        ignore_gitignore: bool | None = None,
+        respect_gitignore: bool | None = None,
+        ignore_git: bool | None = None,
     ) -> dict[str, Any]:
         """
         Executes the search_files tool (grep search) within the workspace root,
-        supporting optional limit and offset.
+        supporting optional limit, offset, and ignore_files filtering.
         """
         abs_path = os.path.normpath(os.path.join(self.workspace_root, dir_path))
         if not abs_path.startswith(self.workspace_root):
@@ -966,8 +1028,14 @@ class GeminiClient:
         if not os.path.exists(abs_path) or not os.path.isdir(abs_path):
             return {"error": f"Directory not found: {dir_path}"}
         try:
+            should_ignore = True
+            for arg in (ignore_files, ignore_gitignore, respect_gitignore, ignore_git):
+                if arg is not None:
+                    should_ignore = bool(arg)
+                    break
+
             print(
-                f"[Tool Execution: search_files('{pattern}', '{dir_path}'{f', limit={limit}' if limit is not None else ''}{f', offset={offset}' if offset is not None else ''})]"
+                f"[Tool Execution: search_files('{pattern}', '{dir_path}'{f', limit={limit}' if limit is not None else ''}{f', offset={offset}' if offset is not None else ''}{f', ignore_files={should_ignore}' if ignore_files is not None or ignore_gitignore is not None or respect_gitignore is not None or ignore_git is not None else ''})]"
             )
             regex = re.compile(pattern)
             all_matches = []
@@ -975,16 +1043,30 @@ class GeminiClient:
             start_offset = offset if offset is not None else 0
             needed_count = start_offset + max_limit
 
-            for root, _, files in os.walk(abs_path):
-                if any(
-                    part.startswith(".")
-                    for part in os.path.relpath(root, self.workspace_root).split(os.sep)
-                    if part != "."
-                ):
-                    continue
+            patterns = _load_gitignore(self.workspace_root) if should_ignore else []
+
+            for root, dirs, files in os.walk(abs_path):
+                rel_root = os.path.relpath(root, self.workspace_root)
+                if should_ignore and rel_root != ".":
+                    if _is_ignored(rel_root, patterns):
+                        dirs[:] = []
+                        continue
+
+                if should_ignore:
+                    dirs[:] = [
+                        d
+                        for d in dirs
+                        if not _is_ignored(
+                            os.path.relpath(os.path.join(root, d), self.workspace_root),
+                            patterns,
+                        )
+                    ]
+
                 for file in files:
                     file_abs = os.path.join(root, file)
                     rel_path = os.path.relpath(file_abs, self.workspace_root)
+                    if should_ignore and _is_ignored(rel_path, patterns):
+                        continue
                     try:
                         with open(
                             file_abs, "r", encoding="utf-8", errors="ignore"

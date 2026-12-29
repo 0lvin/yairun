@@ -1523,3 +1523,38 @@ def test_ephemeral_tool_output_pruning(tmp_path):
         fr3 = pruned[6]["parts"][0]["functionResponse"]
         assert fr3["response"]["content"] == "recent content 3"
         assert fr3["id"] == "t3"
+
+
+def test_search_files_ignore_files_default(tmp_path):
+    """Test search files ignores gitignored files and .git folder by default."""
+    (tmp_path / ".gitignore").write_text("ignored_file.txt\n", encoding="utf-8")
+    (tmp_path / "ignored_file.txt").write_text("secret_match", encoding="utf-8")
+    (tmp_path / "valid_file.txt").write_text("secret_match", encoding="utf-8")
+
+    git_dir = tmp_path / ".git"
+    git_dir.mkdir()
+    (git_dir / "config").write_text("secret_match", encoding="utf-8")
+
+    transport = http_mock.MockTransport(lambda r: http_mock.Response(200, json={}))
+    with GeminiClient(
+        api_key="fake-key", transport=transport, workspace_root=str(tmp_path)
+    ) as client:
+        res = client._execute_search_files("secret_match")
+        file_paths = [m["file_path"] for m in res["matches"]]
+        assert "valid_file.txt" in file_paths
+        assert "ignored_file.txt" not in file_paths
+        assert not any(".git" in fp for fp in file_paths)
+
+
+def test_search_files_ignore_files_false(tmp_path):
+    """Test search files includes gitignored files when ignore_files=False."""
+    (tmp_path / ".gitignore").write_text("ignored_file.txt\n", encoding="utf-8")
+    (tmp_path / "ignored_file.txt").write_text("secret_match", encoding="utf-8")
+
+    transport = http_mock.MockTransport(lambda r: http_mock.Response(200, json={}))
+    with GeminiClient(
+        api_key="fake-key", transport=transport, workspace_root=str(tmp_path)
+    ) as client:
+        res = client._execute_search_files("secret_match", ignore_files=False)
+        file_paths = [m["file_path"] for m in res["matches"]]
+        assert "ignored_file.txt" in file_paths
