@@ -66,10 +66,10 @@ To evolve the client into an autonomous agent capable of multi-step execution, t
   5. Repeats until a final text answer is reached.
 
 ### D. Skill Loading & Execution Framework (`yairun_cli/skills.py`) (Partially implemented)
-- **Implemented:** Discover workspace `SKILL.md` files, list/reload/show/activate them through `/skills`, advertise metadata to the model, and register an `activate_skill` tool. Activated content is included in the next request, including within the current tool loop. A generic script tool exists but is not sandboxed.
-- **Planned — format compatibility:** Parse YAML frontmatter correctly, including multiline and nested values; validate required fields and naming constraints against the [Agent Skills specification](https://agentskills.io/specification). Report malformed or unreadable files rather than silently ignoring them.
+- **Implemented:** Discover workspace `SKILL.md` files; list/reload/show/activate/deactivate them through `/skills`; advertise metadata to the model; and register `activate_skill`. Multiple skills may remain active; reload refreshes or removes active definitions, reports invalid files, and suppresses lower-priority skills on errors. Activated content is included in the next request, including within the current tool loop. A generic script tool exists but is not sandboxed.
+- **Partially implemented — format compatibility:** Validate a documented single-line frontmatter subset and retain legacy Markdown skills. Full [Agent Skills specification](https://agentskills.io/specification) YAML compatibility, including multiline and nested values, remains planned.
 - **Planned — resources:** Expose the skill's root path on activation so relative references, assets, and scripts can be located. Apply tool permissions and containment controls before accessing or executing resources.
-- **Planned — lifecycle and discovery:** Refresh or remove active definitions on reload, provide deactivation, define collision precedence, and consider user-level skills and enable/disable controls.
+- **Planned — discovery:** Consider user-level skills and enable/disable controls.
 
 ### E. Sub-Agent Delegation & Orchestration (`yairun_cli/agents.py`) (Partially implemented)
 - **Implemented:** Discover workspace Markdown profiles and optionally global profiles with ID-based overrides and supported metadata validation; report malformed or unsupported settings and suppress lower-priority profiles when a directory has errors. `/agents` supports list/reload/show/activate/deactivate, with one active session role refreshed or removed on reload. Model activation takes effect on the next request in the same tool loop.
@@ -110,5 +110,5 @@ To evolve the client into an autonomous agent capable of multi-step execution, t
 
 1. Cover skill resource paths and permission controls.
 2. Cover multiple tool calls, errors, approval decisions, timeouts, path-prefix collisions, and symlink escapes.
-3. Expand coverage of skill formats, duplicate precedence, and reload/deactivation of active definitions.
+3. Expand coverage when adding full YAML skill formats.
 4. If tool-enabled delegation is implemented, verify permission enforcement and sandbox boundaries.

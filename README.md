@@ -38,12 +38,15 @@ yairun "Write a haiku about coding." --temperature 0.5
 ### Conversation Mode, File Reading Tool, Skills, & Sub-Agents Support
 - **Conversation Mode:** Run `yairun` without a prompt to start an interactive multi-turn conversation session. Type `exit`, `quit`, or `q` to stop.
 - **File Reading Tool (`@filename`):** Mention any file in your prompt (e.g., `yairun "Summarize @README.md"`) to automatically read and include the file content securely with workspace containment validation. The engine announces tool execution (`[Tool: Reading file ...]`).
-- **Skills Support & `/skills` Commands:** `yairun` automatically discovers skills from `SKILL.md` files located in `.agents/` or `skills/` directories, following the format defined in [agentskills.io specification](https://agentskills.io/specification). In conversation mode, use `/skills` slash commands:
+- **Skills Support & `/skills` Commands:** `yairun` discovers workspace `SKILL.md` files under `.agents/`, `.agents/skills/`, and `skills/`; later directories take precedence by name. In conversation mode, use `/skills` slash commands:
   - `/skills` or `/skills list`: List all available workspace skills and their statuses.
-  - `/skills reload`: Reload all skills from disk.
+  - `/skills reload`: Reload skills and refresh active instructions; remove an active skill if it disappears or its source changes.
   - `/skills info <name>` (or `show <name>`): View details and instructions for a specific skill.
-  - `/skills activate <name>` (or `use <name>` / `<name>`): Activate a skill in the session context.
+  - `/skills activate <name>` (or `use <name>` / `<name>`): Activate a skill in the session context. Multiple skills may be active.
+  - `/skills deactivate <name>`: Remove an active skill.
   - **Model Skill Activation:** The model can also dynamically invoke the `activate_skill` tool function when specialized capabilities are needed.
+
+Skills support a limited subset of [Agent Skills frontmatter](https://agentskills.io/specification): single-line plain, JSON-double-quoted, or single-quoted string values for `name`, `description`, `license`, `compatibility`, and `allowed-tools`. Names must match their directory and use lowercase ASCII letters, digits, and single hyphens; description and compatibility length limits are checked. `allowed-tools` is informational and does not change tool permissions. Nested metadata, multiline values, and other YAML features or fields are not supported and are reported rather than silently interpreted. Plain Markdown without frontmatter remains supported as a legacy format. Invalid or unreadable skills are logged; if a discovery directory has errors, all lower-priority skills are discarded for that reload because the invalid skill's name may be unknown. No user-level skills are searched by default.
 - **Agent profiles & `/agents` commands:** Profiles are discovered from workspace `.agents/agents/` and `agents/`, as `*.md` or `<directory>/agent.md` (also `<directory>/<directory>.md`). Add `--global-agents` (or use `GeminiClient(include_global_agents=True)`) to also discover `~/.agents/agents/`. Global profile names and descriptions are then included in model requests. Later directories override earlier profiles by ID. Alias collisions keep the first alias; IDs take precedence over names.
   - `/agents` or `/agents list`: List available profiles and their statuses.
   - `/agents reload`: Reload profiles; refresh the active role or remove it if its source changes or is unavailable.

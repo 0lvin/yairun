@@ -410,24 +410,20 @@ class GeminiClient:
         return "\n\n".join(parts)
 
     def _execute_activate_skill(self, name: str) -> dict[str, Any]:
-        """
-        Executes the activate_skill tool.
-        """
-        try:
-            print(f"[Tool Execution: activate_skill('{name}')]")
-            skill = self.skill_manager.activate_skill(name)
-            if skill:
-                return {
-                    "success": True,
-                    "activated_skill": skill.name,
-                    "description": skill.description,
-                }
-            else:
-                return {
-                    "error": f"Skill '{name}' not found. Available skills: {list(self.skill_manager.skills.keys())}"
-                }
-        except Exception as e:
-            return {"error": f"Failed to activate skill '{name}': {e}"}
+        """Activate a skill for the session."""
+        if not isinstance(name, str) or not name.strip():
+            return {"error": "Skill name must be a non-empty string."}
+        print(f"[Tool Execution: activate_skill('{name}')]")
+        skill = self.skill_manager.activate_skill(name)
+        if skill:
+            return {
+                "success": True,
+                "activated_skill": skill.name,
+                "description": skill.description,
+            }
+        return {
+            "error": f"Skill '{name}' not found. Available skills: {list(self.skill_manager.skills.keys())}"
+        }
 
     def _execute_activate_agent(self, name: str) -> dict[str, Any]:
         """Activate an agent profile as the session role."""

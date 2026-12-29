@@ -123,18 +123,24 @@ def main():
                             )
                         continue
                     elif tokens[1].lower() == "reload":
-                        reloaded = client.skill_manager.reload()
-                        print(
-                            f"\n{CYAN}Reloaded {len(reloaded)} skills successfully:{RESET}"
-                        )
-                        for name in reloaded:
-                            print(f"  - {BLUE}{name}{RESET}")
+                        client.skill_manager.reload()
+                        reloaded = client.skill_manager.list_skills()
+                        if client.skill_manager.reload_had_errors:
+                            print(
+                                f"\n{CYAN}Reloaded {len(reloaded)} skills with warnings:{RESET}"
+                            )
+                        else:
+                            print(
+                                f"\n{CYAN}Reloaded {len(reloaded)} skills successfully:{RESET}"
+                            )
+                        for skill in reloaded:
+                            print(f"  - {BLUE}{skill.name}{RESET}")
                         continue
                     elif tokens[1].lower() in ("info", "show"):
                         if len(tokens) < 3:
                             print("Usage: /skills info <name>")
                             continue
-                        s_name = tokens[2]
+                        s_name = " ".join(tokens[2:])
                         skill = client.skill_manager.get_skill(s_name)
                         if skill:
                             print(f"\n{CYAN}Skill: {skill.name}{RESET}")
@@ -146,11 +152,24 @@ def main():
                                 f"Error: Skill '{s_name}' not found.", file=sys.stderr
                             )
                         continue
+                    elif tokens[1].lower() in ("deactivate", "remove"):
+                        if len(tokens) < 3:
+                            print("Usage: /skills deactivate <name>")
+                            continue
+                        s_name = " ".join(tokens[2:])
+                        if client.skill_manager.deactivate_skill(s_name):
+                            print(f"\n{CYAN}Deactivated skill: {s_name}{RESET}")
+                        else:
+                            print(
+                                f"Error: Skill '{s_name}' is not active.",
+                                file=sys.stderr,
+                            )
+                        continue
                     elif tokens[1].lower() in ("activate", "use"):
                         if len(tokens) < 3:
                             print("Usage: /skills activate <name>")
                             continue
-                        s_name = tokens[2]
+                        s_name = " ".join(tokens[2:])
                         skill = client.skill_manager.activate_skill(s_name)
                         if skill:
                             print(f"\n{CYAN}Activated skill: {skill.name}{RESET}")
