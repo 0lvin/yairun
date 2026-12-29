@@ -1423,3 +1423,103 @@ def test_search_files_with_limit_offset(tmp_path):
         assert len(res["matches"]) == 2
         assert res["matches"][0]["line"] == "match 2"
         assert res["matches"][1]["line"] == "match 3"
+
+
+def test_ephemeral_tool_output_pruning(tmp_path):
+    """Test that older tool outputs are pruned while recent ones are kept raw."""
+    with GeminiClient(
+        api_key="fake-key", workspace_root=str(tmp_path), keep_recent_tool_turns=1
+    ) as client:
+        # Construct 3 tool response turns in history
+        client.history = [
+            {"role": "user", "parts": [{"text": "prompt 1"}]},
+            {
+                "role": "model",
+                "parts": [
+                    {
+                        "functionCall": {
+                            "name": "read_file",
+                            "args": {"file_path": "a.txt"},
+                            "id": "t1",
+                        }
+                    }
+                ],
+            },
+            {
+                "role": "user",
+                "parts": [
+                    {
+                        "functionResponse": {
+                            "name": "read_file",
+                            "response": {"content": "very long content 1"},
+                            "id": "t1",
+                        }
+                    }
+                ],
+            },
+            {
+                "role": "model",
+                "parts": [
+                    {
+                        "functionCall": {
+                            "name": "read_file",
+                            "args": {"file_path": "b.txt"},
+                            "id": "t2",
+                        }
+                    }
+                ],
+            },
+            {
+                "role": "user",
+                "parts": [
+                    {
+                        "functionResponse": {
+                            "name": "read_file",
+                            "response": {"content": "very long content 2"},
+                            "id": "t2",
+                        }
+                    }
+                ],
+            },
+            {
+                "role": "model",
+                "parts": [
+                    {
+                        "functionCall": {
+                            "name": "read_file",
+                            "args": {"file_path": "c.txt"},
+                            "id": "t3",
+                        }
+                    }
+                ],
+            },
+            {
+                "role": "user",
+                "parts": [
+                    {
+                        "functionResponse": {
+                            "name": "read_file",
+                            "response": {"content": "recent content 3"},
+                            "id": "t3",
+                        }
+                    }
+                ],
+            },
+        ]
+
+        pruned = client._prune_history(client.history)
+
+        # Tool response 1 (t1) should be pruned
+        fr1 = pruned[2]["parts"][0]["functionResponse"]
+        assert "Truncated" in fr1["response"]["output"]
+        assert fr1["id"] == "t1"
+
+        # Tool response 2 (t2) should be pruned (since keep_recent_tool_turns = 1, only the last one is kept raw)
+        fr2 = pruned[4]["parts"][0]["functionResponse"]
+        assert "Truncated" in fr2["response"]["output"]
+        assert fr2["id"] == "t2"
+
+        # Tool response 3 (t3) should be kept raw
+        fr3 = pruned[6]["parts"][0]["functionResponse"]
+        assert fr3["response"]["content"] == "recent content 3"
+        assert fr3["id"] == "t3"

@@ -334,6 +334,8 @@ class GeminiClient:
         thinking_level: str | int | None = None,
         thinkingLevel: str | int | None = None,
         include_global_agents: bool = False,
+        ephemeral_pruning: bool = True,
+        keep_recent_tool_turns: int = 2,
     ):
         """
         Initialize the Gemini client.
@@ -351,6 +353,8 @@ class GeminiClient:
             thoughts: Whether to enable returning/showing model thoughts/reasoning.
             thinking_level: Thinking level for model reasoning (e.g. LOW, MEDIUM, HIGH or budget).
             include_global_agents: Discover profiles under ~/.agents/agents.
+            ephemeral_pruning: Whether to prune older tool outputs to save context tokens.
+            keep_recent_tool_turns: Number of recent tool response turns to keep raw.
         """
         self.api_key = (
             api_key or os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
@@ -366,6 +370,8 @@ class GeminiClient:
         self.thinking_level = (
             thinking_level if thinking_level is not None else thinkingLevel
         )
+        self.ephemeral_pruning = ephemeral_pruning
+        self.keep_recent_tool_turns = keep_recent_tool_turns
         self.skill_manager = SkillManager(workspace_root=self.workspace_root)
         self.agent_manager = AgentManager(
             workspace_root=self.workspace_root,
@@ -1380,6 +1386,56 @@ class GeminiClient:
         """
         self.history.clear()
 
+    def _prune_history(self, history: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """
+        Prune older functionResponse payloads in conversation history,
+        keeping the last `keep_recent_tool_turns` tool response turns intact
+        to optimize token usage while preserving recent context and thoughts.
+        """
+        if not self.ephemeral_pruning or not history:
+            return history
+
+        tool_resp_indices = []
+        for i, msg in enumerate(history):
+            if msg.get("role") == "user":
+                parts = msg.get("parts", [])
+                if any("functionResponse" in p for p in parts):
+                    tool_resp_indices.append(i)
+
+        if len(tool_resp_indices) <= self.keep_recent_tool_turns:
+            return history
+
+        indices_to_prune = set(tool_resp_indices[: -self.keep_recent_tool_turns])
+
+        pruned_history = []
+        for i, msg in enumerate(history):
+            if i in indices_to_prune:
+                new_msg = {
+                    "role": msg.get("role"),
+                    "parts": [],
+                }
+                for p in msg.get("parts", []):
+                    if "functionResponse" in p:
+                        fr = p["functionResponse"]
+                        name = fr.get("name", "tool")
+                        fr_id = fr.get("id")
+                        new_fr = {
+                            "name": name,
+                            "response": {
+                                "output": f"[Truncated: tool '{name}' output pruned to save context. Re-read if needed]"
+                            },
+                        }
+                        if fr_id:
+                            new_fr["id"] = fr_id
+                        new_msg["parts"].append({"functionResponse": new_fr})
+                    else:
+                        new_msg["parts"].append(p)
+                pruned_history.append(new_msg)
+            else:
+                pruned_history.append(msg)
+
+        return pruned_history
+
     def chat(
         self,
         prompt: str,
@@ -1422,7 +1478,7 @@ class GeminiClient:
                 gen_config["thinkingConfig"] = thinking_config
 
             payload: dict[str, Any] = {
-                "contents": self.history,
+                "contents": self._prune_history(self.history),
                 "generationConfig": gen_config,
                 "tools": [TOOLS],
                 "systemInstruction": {
