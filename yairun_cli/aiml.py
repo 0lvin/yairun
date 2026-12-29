@@ -93,12 +93,13 @@ def _sentences(text: str) -> list[str]:
 class _Node:
     """Store one node in the AIML pattern matching trie."""
 
-    __slots__ = ("children", "template")
+    __slots__ = ("children", "is_default", "template")
 
     def __init__(self) -> None:
         """Initialize an empty trie node."""
         self.children: dict[str, _Node] = {}
         self.template: ET.Element | None = None
+        self.is_default = False
 
 
 class AIMLManager:
@@ -209,7 +210,10 @@ class AIMLManager:
                 (self.bot_predicates.get(child.get("name", ""), ""), child.tail or "")
             )
         pattern_words = _words("".join(pattern_parts), pattern=True)
-        if pattern_words and all(w in {"*", "_", "#", "^"} for w in pattern_words):
+        is_default = bool(
+            pattern_words and all(w in {"*", "_", "#", "^"} for w in pattern_words)
+        )
+        if is_default:
             logger.warning(
                 "Found default/fallback AIML rule with pattern '%s' in %s that will be called as default when no other patterns match",
                 pattern.text or "",
@@ -246,8 +250,11 @@ class AIMLManager:
         if node.template is None:
             self._size += 1
         node.template = template
+        node.is_default = is_default
 
-    def _match(self, text: str) -> tuple[ET.Element, list[list[str]]] | None:
+    def _match(
+        self, text: str, skip_defaults: bool = False
+    ) -> tuple[ET.Element, list[list[str]]] | None:
         """Find the highest-priority template and wildcard captures for text."""
         sources = (text, self._that, self._predicates.get("topic", ""))
         matches = [list(re.finditer(r"[^\W_]+", source)) for source in sources]
@@ -264,7 +271,11 @@ class AIMLManager:
         ) -> tuple[ET.Element, list[list[str]]] | None:
             """Walk the trie while collecting wildcard capture groups."""
             if pos == len(words):
-                return (node.template, captures) if node.template is not None else None
+                if node.template is not None and not (
+                    skip_defaults and node.is_default
+                ):
+                    return node.template, captures
+                return None
             word = words[pos]
             if word in _SEPARATORS:
                 for key in ("#", "^"):
@@ -312,8 +323,8 @@ class AIMLManager:
 
         return walk(self._root, 0, 0, [[], [], []])
 
-    def respond(self, user_input: str) -> str:
-        """Return the rule response, or an empty string when no rule matches."""
+    def respond(self, user_input: str, skip_defaults: bool = False) -> str:
+        """Return a rule response, optionally ignoring catch-all default rules."""
         sentences = _sentences(user_input)
         if not sentences:
             return ""
@@ -321,7 +332,7 @@ class AIMLManager:
         self._current_output = []
         for sentence in sentences:
             self._input_sentences.insert(0, sentence)
-            response = self._respond_sentence(sentence, 0)
+            response = self._respond_sentence(sentence, 0, skip_defaults)
             if response:
                 self._current_output.append(response)
                 self._that = (
@@ -332,23 +343,31 @@ class AIMLManager:
         self._current_output = []
         return result
 
-    def _respond_sentence(self, text: str, depth: int) -> str:
+    def _respond_sentence(
+        self, text: str, depth: int, skip_defaults: bool = False
+    ) -> str:
         """Match and render a single sentence, enforcing reduction limits."""
         if depth >= 64:
             raise RuntimeError("AIML symbolic reduction exceeded 64 levels")
-        match = self._match(text)
+        match = self._match(text, skip_defaults)
         if match is None:
             return ""
         template, captures = match
-        return " ".join(self._render_contents(template, captures, depth).split())
+        return " ".join(
+            self._render_contents(template, captures, depth, skip_defaults).split()
+        )
 
     def _render_contents(
-        self, element: ET.Element, captures: list[list[str]], depth: int
+        self,
+        element: ET.Element,
+        captures: list[list[str]],
+        depth: int,
+        skip_defaults: bool = False,
     ) -> str:
         """Render an element's text and child elements."""
         parts = [element.text or ""]
         for child in element:
-            parts.append(self._render(child, captures, depth))
+            parts.append(self._render(child, captures, depth, skip_defaults))
             parts.append(child.tail or "")
         return "".join(parts)
 
@@ -383,14 +402,18 @@ class AIMLManager:
         return entries[turn - 1][sentence_number - 1]
 
     def _render(
-        self, element: ET.Element, captures: list[list[str]], depth: int
+        self,
+        element: ET.Element,
+        captures: list[list[str]],
+        depth: int,
+        skip_defaults: bool = False,
     ) -> str:
         """Render one supported AIML template element."""
         tag = element.tag
 
         def contents() -> str:
             """Render the current element's child contents."""
-            return self._render_contents(element, captures, depth)
+            return self._render_contents(element, captures, depth, skip_defaults)
 
         if tag in {"star", "thatstar", "topicstar"}:
             return self._capture(
@@ -410,12 +433,14 @@ class AIMLManager:
             return ""
         if tag in {"srai", "sr"}:
             value = contents() if tag == "srai" else self._capture(element, captures[0])
-            return self._respond_sentence(value, depth + 1)
+            return self._respond_sentence(value, depth + 1, skip_defaults)
         if tag == "random":
             choices = [child for child in element if child.tag == "li"]
             if not choices:
                 raise ValueError("AIML <random> has no <li> choices")
-            return self._render_contents(random.choice(choices), captures, depth)
+            return self._render_contents(
+                random.choice(choices), captures, depth, skip_defaults
+            )
         if tag == "condition":
             name, value = element.get("name"), element.get("value")
             if name is not None and value is not None:
@@ -425,12 +450,12 @@ class AIMLManager:
                     raise ValueError(f"Unexpected <{child.tag}> in AIML <condition>")
                 child_value = child.get("value")
                 if child_value is None:
-                    return self._render_contents(child, captures, depth)
+                    return self._render_contents(child, captures, depth, skip_defaults)
                 child_name = child.get("name", name)
                 if child_name is None:
                     raise ValueError("AIML condition item has no predicate name")
                 if self._condition_matches(child_name, child_value):
-                    return self._render_contents(child, captures, depth)
+                    return self._render_contents(child, captures, depth, skip_defaults)
             return ""
         if tag in {"uppercase", "lowercase", "formal", "sentence"}:
             value = contents()
@@ -478,7 +503,7 @@ class AIMLManager:
                 )
             return datetime.now(zone).strftime(element.get("format", "%c"))
         if tag == "learn":
-            self._learn(element, captures, depth)
+            self._learn(element, captures, depth, skip_defaults)
             return ""
         if tag in _HTML:
             attrs = "".join(
@@ -531,7 +556,11 @@ class AIMLManager:
         )
 
     def _learn(
-        self, element: ET.Element, captures: list[list[str]], depth: int
+        self,
+        element: ET.Element,
+        captures: list[list[str]],
+        depth: int,
+        skip_defaults: bool = False,
     ) -> None:
         """Evaluate and register categories contained in a learn element."""
         if element.text and element.text.strip():
@@ -543,7 +572,9 @@ class AIMLManager:
             for parent in learned.iter():
                 for child in list(parent):
                     if child.tag == "eval":
-                        value = self._render_contents(child, captures, depth)
+                        value = self._render_contents(
+                            child, captures, depth, skip_defaults
+                        )
                         index = list(parent).index(child)
                         if index:
                             previous = parent[index - 1]

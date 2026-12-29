@@ -14,16 +14,18 @@ from yairun_cli import GeminiClient
 def disable_aiml_responses(monkeypatch):
     """Disable AIML responses so client tests use the mock transport."""
     monkeypatch.setattr(
-        "yairun_cli.client.AIMLManager.respond", lambda self, user_input: ""
+        "yairun_cli.client.AIMLManager.respond",
+        lambda self, user_input, skip_defaults=False: "",
     )
 
 
 def test_missing_api_key(monkeypatch):
-    """Test missing api key."""
+    """Allow the client to start without an API key."""
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
-    with pytest.raises(ValueError, match="Gemini API key must be provided"):
-        GeminiClient()
+    client = GeminiClient()
+    assert client.api_key is None
+    assert client.chat("unknown") == ""
 
 
 def test_generate_content_success():

@@ -274,7 +274,8 @@ class GeminiClient:
         Initialize the Gemini client.
 
         Args:
-            api_key: Google Gemini API key. If not provided, checks GEMINI_API_KEY or GOOGLE_API_KEY env vars.
+            api_key: Optional Google Gemini API key. If not provided, checks
+                GEMINI_API_KEY or GOOGLE_API_KEY; without a key only AIML is used.
             model: Model name to use (defaults to gemini-3.5-flash-lite).
             base_url: Base URL for Gemini API (defaults to v1beta endpoint).
             timeout: Request timeout in seconds.
@@ -288,11 +289,6 @@ class GeminiClient:
         self.api_key = (
             api_key or os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
         )
-        if not self.api_key:
-            raise ValueError(
-                "Gemini API key must be provided via api_key argument or "
-                "set in GEMINI_API_KEY or GOOGLE_API_KEY environment variables."
-            )
         self.model = model or self.DEFAULT_MODEL
         self.base_url = base_url or self.DEFAULT_BASE_URL
         self.timeout = timeout
@@ -1094,11 +1090,15 @@ class GeminiClient:
         processed_prompt, _ = self._resolve_and_read_mentions(prompt)
 
         # Check AIML first
-        aiml_response = self.aiml_manager.respond(processed_prompt)
+        aiml_response = self.aiml_manager.respond(
+            processed_prompt, skip_defaults=self.api_key is not None
+        )
         if aiml_response:
             self.history.append({"role": "user", "parts": [{"text": processed_prompt}]})
             self.history.append({"role": "model", "parts": [{"text": aiml_response}]})
             return aiml_response
+        if not self.api_key:
+            return ""
 
         # Append user message to history for Gemini API
         self.history.append({"role": "user", "parts": [{"text": processed_prompt}]})

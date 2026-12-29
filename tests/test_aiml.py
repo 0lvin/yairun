@@ -99,6 +99,80 @@ def test_gemini_client_aiml_hit_and_fallback(tmp_path):
         assert client.history[3]["parts"][0]["text"] == "Gemini fallback response"
 
 
+def test_aiml_default_rules_can_be_skipped(tmp_path):
+    """Return no response for a catch-all rule when defaults are disabled."""
+    manager = make_manager(
+        tmp_path,
+        """
+        <category>
+            <pattern>HELLO</pattern>
+            <template>Exact response</template>
+        </category>
+        <category>
+            <pattern>*</pattern>
+            <template>Default response</template>
+        </category>
+        """,
+    )
+
+    assert manager.respond("unknown") == "Default response"
+    assert manager.respond("unknown", skip_defaults=True) == ""
+    assert manager.respond("HELLO", skip_defaults=True) == "Exact response"
+
+
+def test_gemini_key_bypasses_aiml_default_rule(tmp_path):
+    """Use Gemini for prompts matched only by an AIML catch-all."""
+    manager_dir = tmp_path / ".agents" / "aiml"
+    manager_dir.mkdir(parents=True)
+    (manager_dir / "rules.aiml").write_text(
+        """<aiml version="1.0.1">
+        <category><pattern>*</pattern><template>AIML default</template></category>
+        </aiml>""",
+        encoding="utf-8",
+    )
+
+    transport = http_mock.MockTransport(
+        lambda _request: http_mock.Response(
+            200,
+            json={
+                "candidates": [{"content": {"parts": [{"text": "Gemini response"}]}}]
+            },
+        )
+    )
+    with GeminiClient(
+        api_key="fake-key", transport=transport, workspace_root=str(tmp_path)
+    ) as client:
+        assert client.chat("unknown") == "Gemini response"
+
+
+def test_missing_gemini_key_uses_only_aiml(tmp_path, monkeypatch):
+    """Do not make Gemini calls when no API key is configured."""
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    manager_dir = tmp_path / ".agents" / "aiml"
+    manager_dir.mkdir(parents=True)
+    (manager_dir / "rules.aiml").write_text(
+        """<aiml version="1.0.1">
+        <category><pattern>HELLO</pattern><template>AIML exact</template></category>
+        <category><pattern>*</pattern><template>AIML default</template></category>
+        </aiml>""",
+        encoding="utf-8",
+    )
+
+    with GeminiClient(workspace_root=str(tmp_path)) as client:
+        assert client.chat("HELLO") == "AIML exact"
+        assert client.chat("unknown") == "AIML default"
+
+    (manager_dir / "rules.aiml").write_text(
+        """<aiml version="1.0.1">
+        <category><pattern>HELLO</pattern><template>AIML exact</template></category>
+        </aiml>""",
+        encoding="utf-8",
+    )
+    with GeminiClient(workspace_root=str(tmp_path)) as client:
+        assert client.chat("unknown") == ""
+
+
 def make_manager(tmp_path, categories, version="1.0.1"):
     """Create an AIML manager populated from the supplied categories."""
     aiml_dir = tmp_path / ".agents" / "aiml"

@@ -55,7 +55,11 @@ yairun "Write a haiku about coding." --temperature 0.5
 
 The client loads `.aiml` files from `.agents/aiml/` and `aiml/` in filename order.
 The standard-library interpreter tries AIML before Gemini; an empty response
-falls back to Gemini. A wildcard rule, including `*`, counts as a match. Rules
+falls back to Gemini when an API key is configured. Catch-all default rules can
+be skipped with `manager.respond(prompt, skip_defaults=True)`. The client does
+this automatically when an API key is available so Gemini handles otherwise
+unmatched prompts. Without an API key, the client runs AIML only and retains
+default-rule fallback. A wildcard rule, including `*`, counts as a match. Rules
 with the same normalized pattern, previous response, and topic are replaced by
 the last loaded rule. Reloading resets AIML conversation state.
 
