@@ -1090,12 +1090,12 @@ class GeminiClient:
 
             def _truncate_stream(text: str, file_path: str) -> tuple[str, bool]:
                 lines = text.splitlines(keepends=True)
-                if len(lines) <= 200:
+                if len(lines) <= 100:
                     return text, False
-                head = "".join(lines[:100])
-                tail = "".join(lines[-100:])
-                omitted = len(lines) - 200
-                truncation_msg = f"\n[... Output truncated: {omitted} lines omitted (100 head / 100 tail shown). Full output saved to {file_path} ...]\n"
+                head = "".join(lines[:50])
+                tail = "".join(lines[-50:])
+                omitted = len(lines) - 100
+                truncation_msg = f"\n[... Output truncated: {omitted} lines omitted (50 head / 50 tail shown). Full output saved to {file_path} ...]\n"
                 return head + truncation_msg + tail, True
 
             truncated_stdout, stdout_truncated = _truncate_stream(

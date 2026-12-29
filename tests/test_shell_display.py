@@ -56,9 +56,9 @@ def test_run_shell_command_temp_file_storage(tmp_path):
 
 
 def test_run_shell_command_truncation(tmp_path):
-    """Test that output exceeding 200 lines is truncated to 100 head and 100 tail lines."""
+    """Test that output exceeding 100 lines is truncated to 50 head and 50 tail lines."""
     client = GeminiClient(api_key="test-key", workspace_root=str(tmp_path))
-    cmd = "python3 -c \"for i in range(250): print(f'line {i}')\""
+    cmd = "python3 -c \"for i in range(150): print(f'line {i}')\""
     res = client._execute_run_shell_command(cmd)
     assert res["exit_code"] == 0
     assert res["stdout_truncated"] is True
@@ -67,15 +67,16 @@ def test_run_shell_command_truncation(tmp_path):
     with open(res["stdout_file"], "r", encoding="utf-8") as f:
         full_content = f.read()
     full_lines = full_content.splitlines()
-    assert len(full_lines) == 250
+    assert len(full_lines) == 150
     assert "line 0" in full_content
-    assert "line 249" in full_content
+    assert "line 149" in full_content
 
     truncated_lines = res["stdout"].splitlines()
-    assert len(truncated_lines) < 250
+    assert len(truncated_lines) < 150
     assert "line 0" in res["stdout"]
-    assert "line 99" in res["stdout"]
-    assert "line 120" not in res["stdout"]
-    assert "line 249" in res["stdout"]
+    assert "line 49" in res["stdout"]
+    assert "line 70" not in res["stdout"]
+    assert "line 149" in res["stdout"]
     assert "Full output saved to" in res["stdout"]
+    assert "50 head / 50 tail shown" in res["stdout"]
     client.close()
