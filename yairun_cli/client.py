@@ -225,7 +225,7 @@ TOOLS = {
         },
         {
             "name": "activate_agent",
-            "description": "Activate a specialized sub-agent by name to load its role instructions and capabilities into the session context.",
+            "description": "Replace the active session role with an agent profile. This does not delegate a task.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -235,6 +235,21 @@ TOOLS = {
                     }
                 },
                 "required": ["name"],
+            },
+        },
+        {
+            "name": "delegate_agent",
+            "description": "Run a task with an agent profile in a separate, text-only conversation. The agent has no tools or access to the parent conversation.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "Agent name or ID."},
+                    "task": {
+                        "type": "string",
+                        "description": "Complete task and any context needed by the agent.",
+                    },
+                },
+                "required": ["name", "task"],
             },
         },
     ]
@@ -269,6 +284,7 @@ class GeminiClient:
         thoughts: bool = False,
         thinking_level: str | int | None = None,
         thinkingLevel: str | int | None = None,
+        include_global_agents: bool = False,
     ):
         """
         Initialize the Gemini client.
@@ -285,6 +301,7 @@ class GeminiClient:
             workspace_root: Root directory for resolving @file mentions securely.
             thoughts: Whether to enable returning/showing model thoughts/reasoning.
             thinking_level: Thinking level for model reasoning (e.g. LOW, MEDIUM, HIGH or budget).
+            include_global_agents: Discover profiles under ~/.agents/agents.
         """
         self.api_key = (
             api_key or os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
@@ -300,7 +317,10 @@ class GeminiClient:
             thinking_level if thinking_level is not None else thinkingLevel
         )
         self.skill_manager = SkillManager(workspace_root=self.workspace_root)
-        self.agent_manager = AgentManager(workspace_root=self.workspace_root)
+        self.agent_manager = AgentManager(
+            workspace_root=self.workspace_root,
+            include_global_agents=include_global_agents,
+        )
         self.aiml_manager = AIMLManager(workspace_root=self.workspace_root)
         self.history: list[dict[str, Any]] = []
         self._transport = transport
@@ -349,8 +369,8 @@ class GeminiClient:
         """
         tool_announcement = (
             "System Tool Capability: You have access to built-in tools for file system and execution: "
-            "'read_file', 'write_file', 'edit_file', 'apply_patch', 'list_directory', 'search_files', 'run_shell_command', 'execute_script', 'activate_skill', and 'activate_agent'. "
-            "You can call these tool functions on demand as needed to inspect, modify, search, or execute code in the workspace, activate specialized skills, or invoke sub-agents."
+            "'read_file', 'write_file', 'edit_file', 'apply_patch', 'list_directory', 'search_files', 'run_shell_command', 'execute_script', 'activate_skill', 'activate_agent', and 'delegate_agent'. "
+            "You can call these functions to work in the workspace, activate instructions, or delegate a text-only task."
         )
         parts = [tool_announcement]
 
@@ -370,10 +390,10 @@ class GeminiClient:
         available_agents = self.agent_manager.list_agents()
         if available_agents:
             agent_summaries = ", ".join(
-                [f"'{a.name}' ({a.description})" for a in available_agents]
+                [f"'{a.name}' (ID: {a.id}; {a.description})" for a in available_agents]
             )
             parts.append(
-                f"Available Sub-Agents in Workspace: {agent_summaries}. Use activate_agent(name) to delegate tasks to a specialized agent."
+                f"Available Agent Profiles: {agent_summaries}. Use activate_agent(name) to replace the session role, or delegate_agent(name, task) for a separate text-only task; include all necessary context."
             )
 
         activated_skills = self.skill_manager.get_activated_instructions()
@@ -410,24 +430,92 @@ class GeminiClient:
             return {"error": f"Failed to activate skill '{name}': {e}"}
 
     def _execute_activate_agent(self, name: str) -> dict[str, Any]:
-        """
-        Executes the activate_agent tool.
-        """
+        """Activate an agent profile as the session role."""
+        if not isinstance(name, str) or not name.strip():
+            return {"error": "Agent name must be a non-empty string."}
+        print(f"[Tool Execution: activate_agent('{name}')]")
+        agent = self.agent_manager.activate_agent(name)
+        if agent:
+            return {
+                "success": True,
+                "activated_agent": agent.name,
+                "description": agent.description,
+            }
+        return {
+            "error": f"Agent '{name}' not found. Available agents: {list(self.agent_manager.agents.keys())}"
+        }
+
+    def _execute_delegate_agent(
+        self, name: str, task: str, temperature: float
+    ) -> dict[str, Any]:
+        """Run one tool-free model request without sharing the parent history."""
+        if not isinstance(name, str) or not name.strip():
+            return {"error": "Agent name must be a non-empty string."}
+        if not isinstance(task, str) or not task.strip():
+            return {"error": "Delegated task must be a non-empty string."}
+        agent = self.agent_manager.get_agent(name)
+        if agent is None:
+            return {"error": f"Agent '{name}' not found."}
+        if not self.api_key:
+            return {"error": "Delegation requires a Gemini API key."}
+
+        payload = {
+            "contents": [{"role": "user", "parts": [{"text": task}]}],
+            "systemInstruction": {"parts": [{"text": agent.content}]},
+            "generationConfig": {"temperature": temperature, "maxOutputTokens": 2048},
+        }
         try:
-            print(f"[Tool Execution: activate_agent('{name}')]")
-            agent = self.agent_manager.activate_agent(name)
-            if agent:
+            response = self._post_json(
+                f"{self.base_url}/models/{self.model}:generateContent",
+                {"key": self.api_key},
+                payload,
+            )
+            response.raise_for_status()
+            data = response.json()
+            if not isinstance(data, dict):
+                return {"error": "Delegated agent returned an invalid response."}
+            candidates = data.get("candidates", [])
+            if (
+                not isinstance(candidates, list)
+                or not candidates
+                or not isinstance(candidates[0], dict)
+            ):
+                return {"error": "Delegated agent returned no candidates."}
+            candidate = candidates[0]
+            if candidate.get("finishReason") not in (None, "STOP"):
                 return {
-                    "success": True,
-                    "activated_agent": agent.name,
-                    "description": agent.description,
+                    "error": f"Delegated agent did not complete: {candidate['finishReason']}"
                 }
-            else:
+            content = candidate.get("content")
+            if not isinstance(content, dict):
+                return {"error": "Delegated agent returned invalid content."}
+            parts = content.get("parts", [])
+            if not isinstance(parts, list) or any(
+                not isinstance(part, dict) for part in parts
+            ):
+                return {"error": "Delegated agent returned invalid parts."}
+            if any("functionCall" in part for part in parts):
                 return {
-                    "error": f"Agent '{name}' not found. Available agents: {list(self.agent_manager.agents.keys())}"
+                    "error": "Delegated agent attempted to call a tool; no tools are permitted."
                 }
-        except Exception as e:
-            return {"error": f"Failed to activate agent '{name}': {e}"}
+            texts = [
+                part["text"]
+                for part in parts
+                if isinstance(part.get("text"), str)
+                and not (part.get("thought") or part.get("type") == "THOUGHT")
+            ]
+            if not texts or not any(text.strip() for text in texts):
+                return {"error": "Delegated agent returned no text."}
+            return {"success": True, "agent": agent.name, "result": "\n".join(texts)}
+        except (
+            urllib.error.URLError,
+            TimeoutError,
+            OSError,
+            ValueError,
+            TypeError,
+            KeyError,
+        ) as error:
+            return {"error": f"Delegated agent failed: {error}"}
 
     def _execute_read_file(
         self,
@@ -1106,8 +1194,6 @@ class GeminiClient:
         url = f"{self.base_url}/models/{self.model}:generateContent"
         params = {"key": self.api_key}
 
-        eff_sys_inst = self._build_system_instruction(system_instruction)
-
         # Agent loop for handling multi-turn generation and function calls
         while True:
             gen_config: dict[str, Any] = {"temperature": temperature}
@@ -1123,7 +1209,11 @@ class GeminiClient:
                 "contents": self.history,
                 "generationConfig": gen_config,
                 "tools": [TOOLS],
-                "systemInstruction": {"parts": [{"text": eff_sys_inst}]},
+                "systemInstruction": {
+                    "parts": [
+                        {"text": self._build_system_instruction(system_instruction)}
+                    ]
+                },
             }
 
             last_exception = None
@@ -1254,6 +1344,12 @@ class GeminiClient:
                 elif func_name == "activate_agent":
                     tool_result = self._execute_activate_agent(
                         func_args.get("name", "")
+                    )
+                elif func_name == "delegate_agent":
+                    tool_result = self._execute_delegate_agent(
+                        func_args.get("name", ""),
+                        func_args.get("task", ""),
+                        temperature,
                     )
                 else:
                     tool_result = {"error": f"Unknown function: {func_name}"}

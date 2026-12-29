@@ -66,6 +66,11 @@ def main():
         default="WARNING",
         help="Logging level (default: WARNING).",
     )
+    parser.add_argument(
+        "--global-agents",
+        action="store_true",
+        help="Also discover agent profiles from ~/.agents/agents.",
+    )
 
     args = parser.parse_args()
 
@@ -81,6 +86,7 @@ def main():
             model=args.model,
             thoughts=args.thoughts,
             thinking_level=args.thinking_level,
+            include_global_agents=args.global_agents,
         ) as client:
             initial_prompt = args.prompt
             print("\n[Conversation mode active. Type 'exit', 'quit', or 'q' to stop.]")
@@ -173,25 +179,36 @@ def main():
                         if not agents:
                             print("  (No agents found in .agents/agents/ or agents/)")
                         for a in agents:
-                            is_active = a.name in client.agent_manager.active_agents
+                            active = client.agent_manager.active_agents.get(a.name)
+                            is_active = active is not None and active.id == a.id
                             status = " [ACTIVE]" if is_active else ""
+                            ambiguous = (
+                                sum(other.name == a.name for other in agents) > 1
+                            )
+                            identifier = f" [ID: {a.id}]" if ambiguous else ""
                             print(
-                                f"  - {BLUE}{a.name}{RESET}{status}: {a.description} ({a.path})"
+                                f"  - {BLUE}{a.name}{RESET}{status}: {a.description} ({a.path}){identifier}"
                             )
                         continue
                     elif tokens[1].lower() == "reload":
-                        reloaded = client.agent_manager.reload()
-                        print(
-                            f"\n{CYAN}Reloaded {len(reloaded)} agents successfully:{RESET}"
-                        )
-                        for name in reloaded:
-                            print(f"  - {BLUE}{name}{RESET}")
+                        client.agent_manager.reload()
+                        reloaded = client.agent_manager.list_agents()
+                        if client.agent_manager.reload_had_errors:
+                            print(
+                                f"\n{CYAN}Reloaded {len(reloaded)} agents with warnings:{RESET}"
+                            )
+                        else:
+                            print(
+                                f"\n{CYAN}Reloaded {len(reloaded)} agents successfully:{RESET}"
+                            )
+                        for agent in reloaded:
+                            print(f"  - {BLUE}{agent.name}{RESET}")
                         continue
                     elif tokens[1].lower() in ("info", "show"):
                         if len(tokens) < 3:
                             print("Usage: /agents info <name>")
                             continue
-                        a_name = tokens[2]
+                        a_name = " ".join(tokens[2:])
                         agent = client.agent_manager.get_agent(a_name)
                         if agent:
                             print(f"\n{CYAN}Agent: {agent.name}{RESET}")
@@ -203,11 +220,24 @@ def main():
                                 f"Error: Agent '{a_name}' not found.", file=sys.stderr
                             )
                         continue
+                    elif tokens[1].lower() in ("deactivate", "remove"):
+                        if len(tokens) < 3:
+                            print("Usage: /agents deactivate <name>")
+                            continue
+                        a_name = " ".join(tokens[2:])
+                        if client.agent_manager.deactivate_agent(a_name):
+                            print(f"\n{CYAN}Deactivated agent: {a_name}{RESET}")
+                        else:
+                            print(
+                                f"Error: Agent '{a_name}' is not active.",
+                                file=sys.stderr,
+                            )
+                        continue
                     elif tokens[1].lower() in ("activate", "use"):
                         if len(tokens) < 3:
                             print("Usage: /agents activate <name>")
                             continue
-                        a_name = tokens[2]
+                        a_name = " ".join(tokens[2:])
                         agent = client.agent_manager.activate_agent(a_name)
                         if agent:
                             print(f"\n{CYAN}Activated agent: {agent.name}{RESET}")

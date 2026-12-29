@@ -1,5 +1,7 @@
 """Tests for workspace skill discovery and activation."""
 
+import json
+
 import http_mock
 
 from yairun_cli.client import GeminiClient
@@ -87,6 +89,9 @@ def test_function_calling_activate_skill(tmp_path):
                 },
             )
         else:
+            body = json.loads(request.read())
+            instruction = body["systemInstruction"]["parts"][0]["text"]
+            assert "Expert skill instructions." in instruction
             return http_mock.Response(
                 200,
                 json={
@@ -106,6 +111,7 @@ def test_function_calling_activate_skill(tmp_path):
     with GeminiClient(
         api_key="fake-key", transport=transport, workspace_root=str(tmp_path)
     ) as client:
+        client.aiml_manager.respond = lambda *args, **kwargs: None
         res = client.chat("Activate expert-skill")
         assert res == "Skill activated successfully by model."
         assert calls == 2

@@ -66,18 +66,15 @@ To evolve the client into an autonomous agent capable of multi-step execution, t
   5. Repeats until a final text answer is reached.
 
 ### D. Skill Loading & Execution Framework (`yairun_cli/skills.py`) (Partially implemented)
-- **Implemented:** Discover workspace `SKILL.md` files, list/reload/show/activate them through `/skills`, advertise metadata to the model, and register an `activate_skill` tool. Activated content is included when a subsequent chat builds its system instruction. A generic script tool exists but is not sandboxed.
-- **Planned — same-turn activation:** Make activated instructions available to the model immediately in the current tool loop, for both skills and agent profiles.
+- **Implemented:** Discover workspace `SKILL.md` files, list/reload/show/activate them through `/skills`, advertise metadata to the model, and register an `activate_skill` tool. Activated content is included in the next request, including within the current tool loop. A generic script tool exists but is not sandboxed.
 - **Planned — format compatibility:** Parse YAML frontmatter correctly, including multiline and nested values; validate required fields and naming constraints against the [Agent Skills specification](https://agentskills.io/specification). Report malformed or unreadable files rather than silently ignoring them.
 - **Planned — resources:** Expose the skill's root path on activation so relative references, assets, and scripts can be located. Apply tool permissions and containment controls before accessing or executing resources.
 - **Planned — lifecycle and discovery:** Refresh or remove active definitions on reload, provide deactivation, define collision precedence, and consider user-level skills and enable/disable controls.
 
 ### E. Sub-Agent Delegation & Orchestration (`yairun_cli/agents.py`) (Partially implemented)
-- **Implemented:** Discover workspace Markdown agent profiles, expose `/agents` list/reload/show/activate commands and `activate_agent`, and append active profile instructions to the main session on subsequent instruction builds.
-- **Not yet delegation:** Activation does not start a separate task or context, enforce agent-specific tools or model settings, or return an agent result. Update documentation to call these session roles unless isolated delegation is implemented.
-- **Planned — delegation:** Run focused subtasks in isolated contexts with explicit task input, scoped tools and permissions, and structured results returned to the parent. Define model selection and execution limits.
-- **Planned — profile compatibility:** Define the supported subset of the draft [dotagentsprotocol.com](https://dotagentsprotocol.com) format, including `id`, `enabled`, optional `config.json`, and global/workspace precedence; validate and report unsupported or malformed settings.
-- **Planned — lifecycle:** Reconcile active profiles on reload and support deactivation; avoid accumulating conflicting roles unintentionally.
+- **Implemented:** Discover workspace Markdown profiles and optionally global profiles with ID-based overrides and supported metadata validation; report malformed or unsupported settings and suppress lower-priority profiles when a directory has errors. `/agents` supports list/reload/show/activate/deactivate, with one active session role refreshed or removed on reload. Model activation takes effect on the next request in the same tool loop.
+- **Implemented — text-only delegation:** `delegate_agent` sends the profile and explicit task to the same model in a separate one-request context, without tools, parent history, active skills or roles. It returns a structured result or error, enforces an output-token limit, and rejects tool calls.
+- **Planned:** Support additional profile settings and per-agent model configuration where appropriate. Tool-enabled delegation requires explicit permissions and workspace safety controls; no operating-system sandbox is currently provided.
 
 ### F. Tasks (`yairun_cli/tasks.py`)
 - **Task Runner / Workflow Automation (`/tasks`):** Support definition, discovery, and execution of structured multi-step tasks or workflows (e.g., build, test, lint, deploy pipelines) within the workspace.
@@ -111,7 +108,7 @@ To evolve the client into an autonomous agent capable of multi-step execution, t
 
 ## 4. Verification Priorities
 
-1. Cover same-turn skill and agent activation with mocked requests, including resource paths.
+1. Cover skill resource paths and permission controls.
 2. Cover multiple tool calls, errors, approval decisions, timeouts, path-prefix collisions, and symlink escapes.
-3. Cover valid and invalid skill/agent formats, duplicate precedence, and reload/deactivation of active definitions.
-4. If delegation is implemented, verify context isolation, tool restrictions, task completion, and structured results.
+3. Expand coverage of skill formats, duplicate precedence, and reload/deactivation of active definitions.
+4. If tool-enabled delegation is implemented, verify permission enforcement and sandbox boundaries.

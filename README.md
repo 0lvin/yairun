@@ -44,12 +44,15 @@ yairun "Write a haiku about coding." --temperature 0.5
   - `/skills info <name>` (or `show <name>`): View details and instructions for a specific skill.
   - `/skills activate <name>` (or `use <name>` / `<name>`): Activate a skill in the session context.
   - **Model Skill Activation:** The model can also dynamically invoke the `activate_skill` tool function when specialized capabilities are needed.
-- **Sub-Agents Support & `/agents` Commands:** `yairun` automatically discovers specialized sub-agents from `.agents/agents/*.md` files, following the [dotagentsprotocol.com](https://dotagentsprotocol.com) specification. In conversation mode, use `/agents` slash commands:
-  - `/agents` or `/agents list`: List all available workspace sub-agents and their statuses.
-  - `/agents reload`: Reload all sub-agents from disk.
-  - `/agents info <name>` (or `show <name>`): View details and instructions for a specific sub-agent.
-  - `/agents activate <name>` (or `use <name>`): Activate a sub-agent in the session context.
-  - **Model Agent Activation:** The model can dynamically invoke `activate_agent` to delegate tasks to specialized sub-agents.
+- **Agent profiles & `/agents` commands:** Profiles are discovered from workspace `.agents/agents/` and `agents/`, as `*.md` or `<directory>/agent.md` (also `<directory>/<directory>.md`). Add `--global-agents` (or use `GeminiClient(include_global_agents=True)`) to also discover `~/.agents/agents/`. Global profile names and descriptions are then included in model requests. Later directories override earlier profiles by ID. Alias collisions keep the first alias; IDs take precedence over names.
+  - `/agents` or `/agents list`: List available profiles and their statuses.
+  - `/agents reload`: Reload profiles; refresh the active role or remove it if its source changes or is unavailable.
+  - `/agents info <name>` (or `show <name>`): View profile details.
+  - `/agents activate <name>` (or `use <name>`): Replace the current session role.
+  - `/agents deactivate <name>`: Remove the active role.
+  - **Model tools:** `activate_agent` changes the parent session role. `delegate_agent(name, task)` instead sends the task and profile to the same Gemini model in a separate, single-request conversation and returns its result. Supply all needed context explicitly: parent history, active roles, skills and workspace tools are not shared. Delegates cannot call tools or access files, run commands, or delegate further through this client. Requests use the configured HTTP timeout and at most 2,048 output tokens; incomplete results are reported as errors. This is context and tool isolation, not an operating-system sandbox.
+
+Agent profiles support a subset of the draft [`.agents` protocol](https://dotagentsprotocol.com): simple `key: value` frontmatter with `id`, `name`, `description`, `enabled`, `role: delegation-target`, and `connection-type: internal`. IDs and names default to the file or directory name; `enabled` defaults to true. A disabled workspace profile masks the same global ID. Unsupported fields, nonempty per-agent `config.json`, invalid metadata, and unreadable profiles are logged and skipped; model, connection, and tool settings in `config.json` are not implemented. If a directory has an invalid profile or cannot be read, all lower-priority profiles are discarded for that reload because the invalid profile's ID may be unknown; valid profiles in that directory and later ones remain available. Profile content is sent as instructions, so only use trusted profiles.
 
 ### AIML responses
 
