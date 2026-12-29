@@ -284,7 +284,7 @@ def main():
                         print(
                             f"\n{CYAN}Conversation history compressed successfully.{RESET}"
                         )
-                        print(f"\n{BLUE}Summary:\n{summary}{RESET}")
+                        print(f"\n{BLUE}Summary:{RESET}\n{summary}")
                     except Exception as e:
                         print(f"Error compressing history: {e}", file=sys.stderr)
                     continue
