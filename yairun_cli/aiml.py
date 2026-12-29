@@ -214,7 +214,7 @@ class AIMLManager:
             pattern_words and all(w in {"*", "_", "#", "^"} for w in pattern_words)
         )
         if is_default:
-            logger.warning(
+            logger.debug(
                 "Found default/fallback AIML rule with pattern '%s' in %s that will be called as default when no other patterns match",
                 pattern.text or "",
                 source,

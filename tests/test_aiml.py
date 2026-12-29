@@ -1,6 +1,7 @@
 """Tests for the standard-library AIML interpreter."""
 
 import hashlib
+import logging
 import os
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -386,10 +387,11 @@ def test_bundled_corpus_structure_and_real_rule():
 
 def test_default_fallback_rule_warning(tmp_path, caplog):
     """Test that parsing a wildcard default rule logs a warning."""
-    make_manager(
-        tmp_path,
-        """
-        <category><pattern>*</pattern><template>Default fallback</template></category>
-        """,
-    )
-    assert "Found default/fallback AIML rule with pattern '*'" in caplog.text
+    with caplog.at_level(logging.DEBUG):
+        make_manager(
+            tmp_path,
+            """
+           <category><pattern>*</pattern><template>Default fallback</template></category>
+           """,
+        )
+        assert "Found default/fallback AIML rule with pattern '*'" in caplog.text

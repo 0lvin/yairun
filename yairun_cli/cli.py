@@ -299,7 +299,7 @@ def main():
                     system_instruction=args.system_instruction,
                     temperature=args.temperature,
                 )
-                print(f"\n{BLUE}Gemini: {response}{RESET}")
+                print(f"\n{BLUE}Gemini:{RESET} {response}")
     except Exception as e:
         print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)
