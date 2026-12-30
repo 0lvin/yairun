@@ -1589,9 +1589,12 @@ class GeminiClient:
                         and attempt < self.max_retries
                     ):
                         backoff = self._get_retry_delay(response, backoff)
-                        time.sleep(backoff)
-                        backoff *= 2
-                        continue
+                        if backoff < 300:
+                            time.sleep(backoff)
+                            backoff *= 2
+                            continue
+                        else:
+                            attempt = self.max_retries
 
                     response.raise_for_status()
                     response_data = response.json()
@@ -1604,17 +1607,20 @@ class GeminiClient:
                     break
 
                 except urllib.error.HTTPError as e:
-                    logger.exception("Call faildd on %s retry", attempt)
+                    logger.exception("Call failed on %s retry", attempt)
                     last_exception = e
                     error_body = e.read().decode("utf-8", errors="replace")
                     if (
                         self._is_rate_limit_error(response)
                         and attempt < self.max_retries
                     ):
-                        delay = self._get_retry_delay(response, backoff)
-                        time.sleep(delay)
-                        backoff *= 2
-                        continue
+                        backoff = self._get_retry_delay(response, backoff)
+                        if backoff < 300:
+                            time.sleep(backoff)
+                            backoff *= 2
+                            continue
+                        else:
+                             attempt = self.max_retries
                     print(f"\nAPI Error Response text: {error_body}", file=sys.stderr)
                     if attempt >= self.max_retries:
                         if self.history and self.history[-1].get("role") == "user":
