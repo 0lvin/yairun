@@ -1484,8 +1484,13 @@ class GeminiClient:
                 if any("functionResponse" in p for p in parts):
                     tool_resp_indices.append(i)
 
-        if len(tool_resp_indices) <= self.keep_recent_tool_turns:
+        if (
+            len(tool_resp_indices) <= self.keep_recent_tool_turns
+            and len(json.dumps(history)) < 1024 * 1024
+        ):
             return history
+
+        print(f"[Prune hisitory {len(json.dumps(history))} bytes]")
 
         indices_to_prune = set(tool_resp_indices[: -self.keep_recent_tool_turns])
 
@@ -1620,7 +1625,7 @@ class GeminiClient:
                             backoff *= 2
                             continue
                         else:
-                             attempt = self.max_retries
+                            attempt = self.max_retries
                     print(f"\nAPI Error Response text: {error_body}", file=sys.stderr)
                     if attempt >= self.max_retries:
                         if self.history and self.history[-1].get("role") == "user":

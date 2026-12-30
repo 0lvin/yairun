@@ -2,6 +2,7 @@
 
 import argparse
 import logging
+import readline
 import sys
 
 from .client import GeminiClient
@@ -9,10 +10,20 @@ from .client import GeminiClient
 CYAN = "\033[36m"
 BLUE = "\033[34m"
 RESET = "\033[0m"
+COMMANDS = ["/skills", "/agents"]
+
+
+def completer(text, state):
+    options = [cmd for cmd in COMMANDS if cmd.startswith(text)]
+    return options[state] if state < len(options) else None
 
 
 def main():
     """Parse command-line arguments and run the interactive conversation."""
+
+    readline.set_completer(completer)
+    readline.parse_and_bind("tab: complete")
+
     parser = argparse.ArgumentParser(
         description="Gemini Runner: Autonomous agent and skill execution engine with interactive user prompting."
     )
