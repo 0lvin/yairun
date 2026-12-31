@@ -1,7 +1,11 @@
 """Tests for normalized and structural code tools."""
 
 from yairun_cli.client import GeminiClient
-from yairun_cli.code_tools import compare_files, normalize_code
+from yairun_cli.code_tools import (
+    compare_files,
+    find_code_duplicates,
+    normalize_code,
+)
 
 
 def test_normalize_c_code_preserves_strings_while_removing_comments():
@@ -58,5 +62,57 @@ def test_compare_files_rejects_path_escape(tmp_path):
     result = client._execute_compare_files(
         "../outside-code-tools.c", "inside.c", language="c"
     )
+
+    assert "outside workspace root" in result["error"]
+
+
+def test_find_code_duplicates_uses_normalized_content(tmp_path):
+    """Find a duplicate with different comments and formatting."""
+    (tmp_path / "reference.c").write_text(
+        "int result(void) {\nreturn 42;\n}\n", encoding="utf-8"
+    )
+    duplicate = tmp_path / "ported"
+    duplicate.mkdir()
+    (duplicate / "copy.c").write_text(
+        "int result(void){/* port note */return 42;}\n", encoding="utf-8"
+    )
+    (duplicate / "different.c").write_text(
+        "int result(void){return 41;}\n", encoding="utf-8"
+    )
+
+    result = find_code_duplicates(str(tmp_path), "reference.c")
+
+    assert result["matches"] == [
+        {
+            "file_path": "ported/copy.c",
+            "normalized_hash": result["reference_normalized_hash"],
+            "size": len((duplicate / "copy.c").read_bytes()),
+        }
+    ]
+
+
+def test_find_code_duplicates_respects_limit(tmp_path):
+    """Stop scanning after the configured number of matches."""
+    (tmp_path / "reference.txt").write_text("same", encoding="utf-8")
+    (tmp_path / "a.txt").write_text("same", encoding="utf-8")
+    (tmp_path / "b.txt").write_text("same", encoding="utf-8")
+    (tmp_path / "binary.bin").write_bytes(b"\xff\xfe")
+
+    result = find_code_duplicates(
+        str(tmp_path), "reference.txt", language="plain", limit=1
+    )
+
+    assert result["match_count"] == 1
+    assert result["matches"][0]["file_path"] == "a.txt"
+    assert result["scanned_files"] == 1
+    assert result["skipped"] == []
+
+
+def test_find_code_duplicates_tool_rejects_directory_escape(tmp_path):
+    """Reject a scan rooted outside the workspace."""
+    (tmp_path / "reference.c").write_text("int value;\n", encoding="utf-8")
+    client = GeminiClient(api_key="test", workspace_root=str(tmp_path))
+
+    result = client._execute_find_code_duplicates("reference.c", dir_path="..")
 
     assert "outside workspace root" in result["error"]

@@ -19,7 +19,7 @@ from typing import Any
 
 from .agents import AgentManager
 from .aiml import AIMLManager
-from .code_tools import CodeToolError, compare_files
+from .code_tools import CodeToolError, compare_files, find_code_duplicates
 from .skills import SkillManager
 
 logger = logging.getLogger(__name__)
@@ -88,6 +88,40 @@ TOOLS = {
                     },
                 },
                 "required": ["reference_path", "candidate_path"],
+            },
+        },
+        {
+            "name": "find_code_duplicates",
+            "description": "Find workspace text files with content equal to a reference after optional comment and whitespace normalization.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "reference_path": {
+                        "type": "string",
+                        "description": "Reference file path relative to workspace root.",
+                    },
+                    "dir_path": {
+                        "type": "string",
+                        "description": "Directory to scan relative to workspace root.",
+                    },
+                    "ignore_comments": {
+                        "type": "boolean",
+                        "description": "Ignore source comments before matching.",
+                    },
+                    "ignore_whitespace": {
+                        "type": "boolean",
+                        "description": "Ignore formatting whitespace before matching.",
+                    },
+                    "language": {
+                        "type": "string",
+                        "description": "Optional syntax: auto, plain, python, c, cpp, h, hpp, or asl.",
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "Maximum number of matching files to return (1-1000).",
+                    },
+                },
+                "required": ["reference_path"],
             },
         },
         {
@@ -514,7 +548,7 @@ class GeminiClient:
         """
         tool_announcement = (
             "System Tool Capability: You have access to built-in tools for file system and execution: "
-            "'read_file', 'write_file', 'edit_file', 'apply_patch', 'list_directory', 'search_files', 'compare_files', 'run_shell_command', 'execute_script', 'activate_skill', 'activate_agent', 'delegate_agent', and 'investigate_codebase'. "
+            "'read_file', 'write_file', 'edit_file', 'apply_patch', 'list_directory', 'search_files', 'compare_files', 'find_code_duplicates', 'run_shell_command', 'execute_script', 'activate_skill', 'activate_agent', 'delegate_agent', and 'investigate_codebase'. "
             "You can call these functions to work in the workspace, activate instructions, or delegate a text-only task."
         )
         parts = [tool_announcement]
@@ -759,6 +793,7 @@ class GeminiClient:
             return {"error": error}
         handlers: dict[str, Callable[..., dict[str, Any]]] = {
             "compare_files": self._execute_compare_files,
+            "find_code_duplicates": self._execute_find_code_duplicates,
             "read_file": self._execute_read_file,
             "write_file": self._execute_write_file,
             "edit_file": self._execute_edit_file,
@@ -801,6 +836,32 @@ class GeminiClient:
                 ignore_comments,
                 ignore_whitespace,
                 language,
+            )
+        except CodeToolError as error:
+            return {"error": str(error)}
+
+    def _execute_find_code_duplicates(
+        self,
+        reference_path: str,
+        dir_path: str = ".",
+        ignore_comments: bool = True,
+        ignore_whitespace: bool = True,
+        language: str | None = None,
+        limit: int = 100,
+    ) -> dict[str, Any]:
+        """Find normalized duplicates of a file within the workspace."""
+        print(f"[Tool Execution: find_code_duplicates('{reference_path}')]")
+        try:
+            if language is not None and language.lower() == "auto":
+                language = None
+            return find_code_duplicates(
+                self.workspace_root,
+                reference_path,
+                dir_path,
+                ignore_comments,
+                ignore_whitespace,
+                language,
+                limit,
             )
         except CodeToolError as error:
             return {"error": str(error)}
