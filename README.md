@@ -72,8 +72,9 @@ the last loaded rule. Reloading resets AIML conversation state.
 
 The interpreter supports pattern and context wildcards, predicates, topics,
 reductions, random and conditional responses, text transformations, history,
-and inline `learn`/`eval`. It also supports the corpus's date and HTML
-extensions. External-file learning is not supported. Unknown elements and
+inline category learning with `<learn>`/`<learnf>`, local AIML-file learning,
+and `<eval>`. Persistent `<learnf>` categories are stored in `learnf.aiml` and
+restored on reload. Unknown elements and
 malformed files are reported; attempting to execute an unknown element raises
 an error. Bot predicates default to empty except `name` (`Nameless`); they can
 be set on `client.aiml_manager.bot_predicates` before calling `reload()`.

@@ -87,7 +87,8 @@ AIML 2.0 intentionally drops the requirement to support gossip and JavaScript.
 
 - `date`
 - `request` and `response`
-- Inline `learn` and `eval`
+- Inline category learning and local-file `learn`/`learnf`
+- Persistent `learnf` categories
 - Category-level `topic`
 - `#`, `^`, and `$` matching
 - Sentence-oriented `input` and `that` history
@@ -102,7 +103,6 @@ The following AIML 2.0 features are not implemented:
 - Local variables with `var`
 - Loops
 - `sraix`
-- `learnf`
 - `normalize`, `denormalize`, `explode`, and `interval`
 - `vocabulary` and `program`
 - OOB tags

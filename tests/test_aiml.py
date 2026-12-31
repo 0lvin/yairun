@@ -312,6 +312,62 @@ def test_reductions_template_processing_and_inline_learning(tmp_path):
     assert manager.respond("recall") == ""
 
 
+def test_learnf_persists_inline_categories_across_reload(tmp_path):
+    """Persist learned categories in a learnf AIML file."""
+    manager = make_manager(
+        tmp_path,
+        """
+        <category><pattern>REMEMBER FOREVER *</pattern><template>
+          <learnf><category><pattern>RECALL FOREVER</pattern>
+            <template><eval><star/></eval></template></category></learnf>Saved forever
+        </template></category>
+        """,
+        version="2.1",
+    )
+
+    assert manager.respond("remember forever apples") == "Saved forever"
+    assert manager.respond("recall forever") == "apples"
+    manager.reload()
+    assert manager.respond("recall forever") == "apples"
+    assert (tmp_path / ".agents" / "aiml" / "learnf.aiml").is_file()
+
+
+def test_learn_and_learnf_support_local_aiml_files(tmp_path):
+    """Load categories from local AIML files for learn and learnf."""
+    (tmp_path / "external.aiml").write_text(
+        """<aiml version="2.1">
+        <category><pattern>EXTERNAL RECALL</pattern><template>External answer</template></category>
+        <topic name="EXTERNAL">
+          <category><pattern>TOPIC RECALL</pattern><template>Topic answer</template></category>
+        </topic>
+        </aiml>""",
+        encoding="utf-8",
+    )
+    manager = make_manager(
+        tmp_path,
+        """
+        <category><pattern>LOAD EXTERNAL</pattern>
+          <template><learn>external.aiml</learn>Loaded</template></category>
+        <category><pattern>LOAD FOREVER</pattern>
+          <template><learnf>external.aiml</learnf>Loaded forever</template></category>
+        <category><pattern>START TOPIC</pattern>
+          <template><think><set name="topic">EXTERNAL</set></think>Ready</template></category>
+        """,
+        version="2.1",
+    )
+
+    assert manager.respond("load external") == "Loaded"
+    assert manager.respond("external recall") == "External answer"
+    assert manager.respond("load forever") == "Loaded forever"
+    assert manager.respond("external recall") == "External answer"
+    assert manager.respond("start topic") == "Ready"
+    assert manager.respond("topic recall") == "Topic answer"
+    manager.reload()
+    assert manager.respond("external recall") == "External answer"
+    assert manager.respond("start topic") == "Ready"
+    assert manager.respond("topic recall") == "Topic answer"
+
+
 def test_context_wildcards_and_history_extensions(tmp_path):
     """Test context wildcards and history extensions."""
     manager = make_manager(

@@ -28,6 +28,7 @@ _TEMPLATE_TAGS = {
     "learn",
     "li",
     "lowercase",
+    "learnf",
     "person",
     "person2",
     "gender",
@@ -505,6 +506,9 @@ class AIMLManager:
         if tag == "learn":
             self._learn(element, captures, depth, skip_defaults)
             return ""
+        if tag == "learnf":
+            self._learn(element, captures, depth, skip_defaults, persistent=True)
+            return ""
         if tag in _HTML:
             attrs = "".join(
                 f' {name}="{html.escape(value, quote=True)}"'
@@ -561,10 +565,12 @@ class AIMLManager:
         captures: list[list[str]],
         depth: int,
         skip_defaults: bool = False,
+        persistent: bool = False,
     ) -> None:
         """Evaluate and register categories contained in a learn element."""
         if element.text and element.text.strip():
-            raise ValueError("AIML external-file <learn> is not supported")
+            self._learn_external(element.text.strip(), persistent)
+            return
         for category in element:
             if category.tag != "category":
                 raise ValueError(f"Unsupported <{category.tag}> in AIML <learn>")
@@ -593,3 +599,97 @@ class AIMLManager:
                     "Unsupported learned AIML elements: %s",
                     ", ".join(sorted(unsupported)),
                 )
+            if persistent:
+                self._persist_learned_category(learned)
+
+    def _learn_external(self, reference: str, persistent: bool) -> None:
+        """Load categories from a local AIML file named by learn or learnf."""
+        candidates = [Path(reference)]
+        if not candidates[0].is_absolute():
+            candidates = [
+                Path(self.workspace_root, reference),
+                *[
+                    Path(self.workspace_root, directory, reference)
+                    for directory in self.aiml_dirs
+                ],
+            ]
+        path = next(
+            (candidate for candidate in candidates if candidate.is_file()), None
+        )
+        if path is None:
+            raise ValueError(f"AIML external-file <learn> not found: {reference}")
+        try:
+            root = ET.parse(path).getroot()
+        except (ET.ParseError, OSError) as exc:
+            raise ValueError(
+                f"Cannot load AIML external-file <learn> {reference}: {exc}"
+            ) from exc
+        if root.tag != "aiml":
+            raise ValueError(
+                f"Invalid AIML root in external-file <learn> {reference}: {root.tag}"
+            )
+        unsupported: set[str] = set()
+        for element in root:
+            if element.tag == "category":
+                learned = copy.deepcopy(element)
+                self._add_category(learned, "*", str(path), unsupported)
+                if persistent:
+                    self._persist_learned_category(learned)
+            elif element.tag == "topic":
+                topic = element.get("name")
+                if not topic:
+                    logger.warning("AIML topic without a name in %s", path)
+                    continue
+                for category in element:
+                    if category.tag == "category":
+                        learned = copy.deepcopy(category)
+                        self._add_category(learned, topic, str(path), unsupported)
+                        if persistent:
+                            self._persist_learned_category(learned, topic)
+        if unsupported:
+            logger.warning(
+                "Unsupported learned AIML elements: %s",
+                ", ".join(sorted(unsupported)),
+            )
+
+    def _persist_learned_category(
+        self, category: ET.Element, topic: str | None = None
+    ) -> None:
+        """Append a learned category to the persistent learnf AIML file."""
+        directory = next(
+            (
+                Path(self.workspace_root, aiml_dir)
+                for aiml_dir in self.aiml_dirs
+                if (Path(self.workspace_root, aiml_dir)).is_dir()
+            ),
+            None,
+        )
+        if directory is None:
+            directory = Path(self.workspace_root, self.aiml_dirs[0])
+            directory.mkdir(parents=True, exist_ok=True)
+        path = directory / "learnf.aiml"
+        if path.exists():
+            try:
+                root = ET.parse(path).getroot()
+            except (ET.ParseError, OSError) as exc:
+                raise ValueError(
+                    f"Cannot update persistent AIML learnf file {path}: {exc}"
+                ) from exc
+            if root.tag != "aiml":
+                raise ValueError(
+                    f"Invalid persistent AIML learnf root in {path}: {root.tag}"
+                )
+        else:
+            root = ET.Element("aiml", {"version": "2.1"})
+        learned = copy.deepcopy(category)
+        if topic and learned.find("topic") is None:
+            scope = ET.Element("topic", {"name": topic})
+            scope.append(learned)
+            root.append(scope)
+        else:
+            root.append(learned)
+        ET.indent(root, space="  ")
+        path.write_bytes(
+            b'<?xml version="1.0" encoding="UTF-8"?>\n'
+            + ET.tostring(root, encoding="utf-8")
+        )
