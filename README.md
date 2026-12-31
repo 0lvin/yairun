@@ -41,6 +41,7 @@ yairun "Write a haiku about coding." --temperature 0.5
 - **File Reading Tool (`@filename`):** Mention any file in your prompt (e.g., `yairun "Summarize @README.md"`) to automatically read and include the file content securely with workspace containment validation. The engine announces tool execution (`[Tool: Reading file ...]`).
 - **File Comparison Tool (`compare_files`):** Compare two workspace files exactly or after ignoring whitespace and/or C/C++/ASL or Python comments. Both files remain inside the workspace and must be UTF-8 text.
 - **Duplicate Finder Tool (`find_code_duplicates`):** Find normalized duplicates of a reference file within a workspace directory, optionally ignoring comments and formatting while skipping symlinked directories and `.git`.
+- **Code Block Tool (`list_code_blocks`):** Inspect C/C++/ASL-style brace blocks with balanced-delimiter validation, line ranges, source offsets, headers, previews, and normalized hashes. Braces in comments and literals are ignored.
 - **Skills Support & `/skills` Commands:** `yairun` discovers workspace `SKILL.md` files under `.agents/`, `.agents/skills/`, and `skills/`; later directories take precedence by name. In conversation mode, use `/skills` slash commands:
   - `/skills` or `/skills list`: List all available workspace skills and their statuses.
   - `/skills reload`: Reload skills and refresh active instructions; remove an active skill if it disappears or its source changes.

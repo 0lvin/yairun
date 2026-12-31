@@ -19,7 +19,12 @@ from typing import Any
 
 from .agents import AgentManager
 from .aiml import AIMLManager
-from .code_tools import CodeToolError, compare_files, find_code_duplicates
+from .code_tools import (
+    CodeToolError,
+    compare_files,
+    find_code_duplicates,
+    list_code_blocks,
+)
 from .skills import SkillManager
 
 logger = logging.getLogger(__name__)
@@ -122,6 +127,28 @@ TOOLS = {
                     },
                 },
                 "required": ["reference_path"],
+            },
+        },
+        {
+            "name": "list_code_blocks",
+            "description": "List balanced brace blocks in C-like source with headers, line ranges, source offsets, and normalized hashes.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "file_path": {
+                        "type": "string",
+                        "description": "C-like source file relative to workspace root.",
+                    },
+                    "language": {
+                        "type": "string",
+                        "description": "Optional C-like syntax: c, cpp, h, hpp, or asl.",
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "Maximum number of blocks to return (1-1000).",
+                    },
+                },
+                "required": ["file_path"],
             },
         },
         {
@@ -548,7 +575,7 @@ class GeminiClient:
         """
         tool_announcement = (
             "System Tool Capability: You have access to built-in tools for file system and execution: "
-            "'read_file', 'write_file', 'edit_file', 'apply_patch', 'list_directory', 'search_files', 'compare_files', 'find_code_duplicates', 'run_shell_command', 'execute_script', 'activate_skill', 'activate_agent', 'delegate_agent', and 'investigate_codebase'. "
+            "'read_file', 'write_file', 'edit_file', 'apply_patch', 'list_directory', 'search_files', 'compare_files', 'find_code_duplicates', 'list_code_blocks', 'run_shell_command', 'execute_script', 'activate_skill', 'activate_agent', 'delegate_agent', and 'investigate_codebase'. "
             "You can call these functions to work in the workspace, activate instructions, or delegate a text-only task."
         )
         parts = [tool_announcement]
@@ -794,6 +821,7 @@ class GeminiClient:
         handlers: dict[str, Callable[..., dict[str, Any]]] = {
             "compare_files": self._execute_compare_files,
             "find_code_duplicates": self._execute_find_code_duplicates,
+            "list_code_blocks": self._execute_list_code_blocks,
             "read_file": self._execute_read_file,
             "write_file": self._execute_write_file,
             "edit_file": self._execute_edit_file,
@@ -860,6 +888,24 @@ class GeminiClient:
                 dir_path,
                 ignore_comments,
                 ignore_whitespace,
+                language,
+                limit,
+            )
+        except CodeToolError as error:
+            return {"error": str(error)}
+
+    def _execute_list_code_blocks(
+        self,
+        file_path: str,
+        language: str | None = None,
+        limit: int = 100,
+    ) -> dict[str, Any]:
+        """List balanced C-like blocks in a workspace source file."""
+        print(f"[Tool Execution: list_code_blocks('{file_path}')]")
+        try:
+            return list_code_blocks(
+                self.workspace_root,
+                file_path,
                 language,
                 limit,
             )

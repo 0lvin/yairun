@@ -3,6 +3,7 @@
 import hashlib
 import os
 import pathlib
+from bisect import bisect_right
 from typing import Any
 
 
@@ -335,4 +336,113 @@ def find_code_duplicates(
         "match_count": len(matches),
         "scanned_files": scanned,
         "skipped": skipped,
+    }
+
+
+def list_code_blocks(
+    workspace_root: str,
+    file_path: str,
+    language: str | None = None,
+    limit: int = 100,
+) -> dict[str, Any]:
+    """List balanced brace blocks with exact source offsets for C-like code."""
+    if limit < 1 or limit > 1000:
+        raise CodeToolError("Limit must be between 1 and 1000.")
+    source_file = _workspace_file(workspace_root, file_path)
+    try:
+        text = source_file.read_text(encoding="utf-8")
+    except UnicodeError as error:
+        raise CodeToolError(f"File must contain valid UTF-8 text: {error}") from error
+
+    syntax = _infer_language(file_path, language)
+    if syntax != "c":
+        raise CodeToolError("list_code_blocks currently supports only C-like syntax.")
+
+    line_starts = [0]
+    line_starts.extend(index + 1 for index, char in enumerate(text) if char == "\n")
+    stack: list[tuple[int, int, int]] = []
+    blocks: list[dict[str, Any]] = []
+    quote: str | None = None
+    escaped = False
+    index = 0
+
+    while index < len(text):
+        char = text[index]
+        if quote is not None:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == quote:
+                quote = None
+            index += 1
+            continue
+        if char in {"'", '"'}:
+            quote = char
+            index += 1
+            continue
+        if text.startswith("//", index):
+            end = text.find("\n", index + 2)
+            index = len(text) if end == -1 else end + 1
+            continue
+        if text.startswith("/*", index):
+            end = text.find("*/", index + 2)
+            if end == -1:
+                raise CodeToolError("Unclosed block comment.")
+            index = end + 2
+            continue
+        if char == "{":
+            boundary = max(
+                text.rfind(";", 0, index),
+                text.rfind("{", 0, index),
+                text.rfind("}", 0, index),
+            )
+            start = boundary + 1
+            while start < index and text[start].isspace():
+                start += 1
+            stack.append((start, index, len(stack)))
+            index += 1
+            continue
+        if char == "}":
+            if not stack:
+                raise CodeToolError(f"Unmatched closing brace at byte offset {index}.")
+            start, opening, depth = stack.pop()
+            content = text[start : index + 1]
+            header = text[start:opening].strip()
+            normalized = normalize_code(content, "c", True, True)
+            blocks.append(
+                {
+                    "start_offset": start,
+                    "end_offset": index + 1,
+                    "start_line": bisect_right(line_starts, start),
+                    "end_line": bisect_right(line_starts, index),
+                    "depth": depth,
+                    "header": header,
+                    "preview": content[:120],
+                    "normalized_hash": hashlib.sha256(
+                        normalized.encode("utf-8")
+                    ).hexdigest(),
+                }
+            )
+            index += 1
+            continue
+        index += 1
+
+    if quote is not None:
+        raise CodeToolError("Unclosed string or character literal.")
+    if stack:
+        raise CodeToolError(f"Unclosed opening brace at byte offset {stack[-1][1]}.")
+
+    blocks.sort(key=lambda block: (block["start_offset"], -block["end_offset"]))
+    total_block_count = len(blocks)
+    if len(blocks) > limit:
+        blocks = blocks[:limit]
+    return {
+        "success": True,
+        "file_path": file_path,
+        "language": syntax,
+        "blocks": blocks,
+        "block_count": len(blocks),
+        "total_block_count": total_block_count,
+        "truncated": len(blocks) < total_block_count,
     }

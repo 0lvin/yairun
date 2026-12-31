@@ -4,6 +4,7 @@ from yairun_cli.client import GeminiClient
 from yairun_cli.code_tools import (
     compare_files,
     find_code_duplicates,
+    list_code_blocks,
     normalize_code,
 )
 
@@ -116,3 +117,40 @@ def test_find_code_duplicates_tool_rejects_directory_escape(tmp_path):
     result = client._execute_find_code_duplicates("reference.c", dir_path="..")
 
     assert "outside workspace root" in result["error"]
+
+
+def test_list_code_blocks_reports_nested_ranges_and_ignores_literals(tmp_path):
+    """Return nested blocks while ignoring braces inside literals and comments."""
+    source = tmp_path / "blocks.c"
+    source.write_text(
+        """
+int run(void) {
+    char *text = "{not a block}";
+    // }
+    if (text != NULL) {
+        return 1;
+    }
+    return 0;
+}
+""".lstrip(),
+        encoding="utf-8",
+    )
+
+    result = list_code_blocks(str(tmp_path), "blocks.c")
+
+    assert result["block_count"] == 2
+    assert result["blocks"][0]["header"] == "int run(void)"
+    assert result["blocks"][0]["start_line"] == 1
+    assert result["blocks"][0]["end_line"] == 8
+    assert result["blocks"][1]["header"] == "if (text != NULL)"
+    assert result["blocks"][1]["depth"] == 1
+
+
+def test_list_code_blocks_rejects_unbalanced_source(tmp_path):
+    """Report malformed delimiters rather than returning a partial result."""
+    (tmp_path / "broken.c").write_text("int run(void) {", encoding="utf-8")
+    client = GeminiClient(api_key="test", workspace_root=str(tmp_path))
+
+    result = client._execute_list_code_blocks("broken.c")
+
+    assert "Unclosed opening brace" in result["error"]
