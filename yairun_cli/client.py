@@ -24,6 +24,7 @@ from .code_tools import (
     compare_files,
     find_code_duplicates,
     list_code_blocks,
+    restore_comments,
 )
 from .skills import SkillManager
 
@@ -149,6 +150,32 @@ TOOLS = {
                     },
                 },
                 "required": ["file_path"],
+            },
+        },
+        {
+            "name": "restore_comments",
+            "description": "Restore comments and formatting from a C-like reference into uniquely equivalent whole files or top-level blocks. Dry-run by default.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "reference_path": {
+                        "type": "string",
+                        "description": "C-like reference file containing preferred comments.",
+                    },
+                    "candidate_path": {
+                        "type": "string",
+                        "description": "C-like candidate file to inspect or update.",
+                    },
+                    "dry_run": {
+                        "type": "boolean",
+                        "description": "Preview changes without modifying the candidate (defaults to true).",
+                    },
+                    "language": {
+                        "type": "string",
+                        "description": "Optional C-like syntax: c, cpp, h, hpp, or asl.",
+                    },
+                },
+                "required": ["reference_path", "candidate_path"],
             },
         },
         {
@@ -575,7 +602,7 @@ class GeminiClient:
         """
         tool_announcement = (
             "System Tool Capability: You have access to built-in tools for file system and execution: "
-            "'read_file', 'write_file', 'edit_file', 'apply_patch', 'list_directory', 'search_files', 'compare_files', 'find_code_duplicates', 'list_code_blocks', 'run_shell_command', 'execute_script', 'activate_skill', 'activate_agent', 'delegate_agent', and 'investigate_codebase'. "
+            "'read_file', 'write_file', 'edit_file', 'apply_patch', 'list_directory', 'search_files', 'compare_files', 'find_code_duplicates', 'list_code_blocks', 'restore_comments', 'run_shell_command', 'execute_script', 'activate_skill', 'activate_agent', 'delegate_agent', and 'investigate_codebase'. "
             "You can call these functions to work in the workspace, activate instructions, or delegate a text-only task."
         )
         parts = [tool_announcement]
@@ -822,6 +849,7 @@ class GeminiClient:
             "compare_files": self._execute_compare_files,
             "find_code_duplicates": self._execute_find_code_duplicates,
             "list_code_blocks": self._execute_list_code_blocks,
+            "restore_comments": self._execute_restore_comments,
             "read_file": self._execute_read_file,
             "write_file": self._execute_write_file,
             "edit_file": self._execute_edit_file,
@@ -910,6 +938,29 @@ class GeminiClient:
                 limit,
             )
         except CodeToolError as error:
+            return {"error": str(error)}
+
+    def _execute_restore_comments(
+        self,
+        reference_path: str,
+        candidate_path: str,
+        dry_run: bool = True,
+        language: str | None = None,
+    ) -> dict[str, Any]:
+        """Restore comments from equivalent C-like source blocks."""
+        print(
+            f"[Tool Execution: restore_comments('{reference_path}', "
+            f"'{candidate_path}', dry_run={dry_run})]"
+        )
+        try:
+            return restore_comments(
+                self.workspace_root,
+                reference_path,
+                candidate_path,
+                dry_run,
+                language,
+            )
+        except (CodeToolError, OSError) as error:
             return {"error": str(error)}
 
     def _execute_read_file(

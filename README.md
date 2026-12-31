@@ -42,6 +42,7 @@ yairun "Write a haiku about coding." --temperature 0.5
 - **File Comparison Tool (`compare_files`):** Compare two workspace files exactly or after ignoring whitespace and/or C/C++/ASL or Python comments. Both files remain inside the workspace and must be UTF-8 text.
 - **Duplicate Finder Tool (`find_code_duplicates`):** Find normalized duplicates of a reference file within a workspace directory, optionally ignoring comments and formatting while skipping symlinked directories and `.git`.
 - **Code Block Tool (`list_code_blocks`):** Inspect C/C++/ASL-style brace blocks with balanced-delimiter validation, line ranges, source offsets, headers, previews, and normalized hashes. Braces in comments and literals are ignored.
+- **Comment Restoration Tool (`restore_comments`):** Restore comments and formatting from equivalent C-like reference blocks. Whole-file or unique top-level-block matches are required, ambiguous blocks are skipped, and the tool is dry-run by default.
 - **Skills Support & `/skills` Commands:** `yairun` discovers workspace `SKILL.md` files under `.agents/`, `.agents/skills/`, and `skills/`; later directories take precedence by name. In conversation mode, use `/skills` slash commands:
   - `/skills` or `/skills list`: List all available workspace skills and their statuses.
   - `/skills reload`: Reload skills and refresh active instructions; remove an active skill if it disappears or its source changes.

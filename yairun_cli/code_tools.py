@@ -3,6 +3,8 @@
 import hashlib
 import os
 import pathlib
+import stat
+import tempfile
 from bisect import bisect_right
 from typing import Any
 
@@ -445,4 +447,138 @@ def list_code_blocks(
         "block_count": len(blocks),
         "total_block_count": total_block_count,
         "truncated": len(blocks) < total_block_count,
+    }
+
+
+def restore_comments(
+    workspace_root: str,
+    reference_path: str,
+    candidate_path: str,
+    dry_run: bool = True,
+    language: str | None = None,
+) -> dict[str, Any]:
+    """Restore source formatting and comments into equivalent C-like code."""
+    reference_file = _workspace_file(workspace_root, reference_path)
+    candidate_file = _workspace_file(workspace_root, candidate_path)
+    try:
+        reference_text = reference_file.read_text(encoding="utf-8")
+        candidate_text = candidate_file.read_text(encoding="utf-8")
+    except UnicodeError as error:
+        raise CodeToolError(f"Files must contain valid UTF-8 text: {error}") from error
+
+    syntax = _infer_language(reference_path, language)
+    if syntax != "c":
+        raise CodeToolError("restore_comments currently supports only C-like syntax.")
+
+    if candidate_text == reference_text:
+        return {
+            "success": True,
+            "reference_path": reference_path,
+            "candidate_path": candidate_path,
+            "dry_run": dry_run,
+            "changed": False,
+            "change_count": 0,
+            "ambiguous_blocks": 0,
+            "changes": [],
+        }
+
+    ambiguous_blocks = 0
+    if normalize_code(reference_text, "c", True, True) == normalize_code(
+        candidate_text, "c", True, True
+    ):
+        changes = [
+            {
+                "kind": "whole_file",
+                "start_line": 1,
+                "end_line": candidate_text.count("\n") + 1,
+                "reference_path": reference_path,
+            }
+        ]
+        restored_text = reference_text
+        applied = False
+    else:
+        reference_result = list_code_blocks(
+            workspace_root, reference_path, "c", limit=1000
+        )
+        candidate_result = list_code_blocks(
+            workspace_root, candidate_path, "c", limit=1000
+        )
+        if reference_result["truncated"] or candidate_result["truncated"]:
+            raise CodeToolError(
+                "Cannot restore comments from files containing more than 1000 blocks."
+            )
+
+        reference_blocks: dict[str, list[dict[str, Any]]] = {}
+        for block in reference_result["blocks"]:
+            if block["depth"] == 0:
+                reference_blocks.setdefault(block["normalized_hash"], []).append(block)
+
+        edits: list[tuple[int, int, str, dict[str, Any]]] = []
+        for block in candidate_result["blocks"]:
+            if block["depth"] != 0:
+                continue
+            sources = reference_blocks.get(block["normalized_hash"], [])
+            if not sources:
+                continue
+            if len(sources) != 1:
+                ambiguous_blocks += 1
+                continue
+            source = sources[0]
+            replacement = reference_text[source["start_offset"] : source["end_offset"]]
+            current = candidate_text[block["start_offset"] : block["end_offset"]]
+            if replacement == current:
+                continue
+            edits.append(
+                (
+                    block["start_offset"],
+                    block["end_offset"],
+                    replacement,
+                    {
+                        "kind": "block",
+                        "start_line": block["start_line"],
+                        "end_line": block["end_line"],
+                        "header": block["header"],
+                    },
+                )
+            )
+
+        changes = [edit[3] for edit in edits]
+        restored_text = candidate_text
+        for start, end, replacement, _metadata in sorted(
+            edits, reverse=True, key=lambda edit: edit[0]
+        ):
+            restored_text = restored_text[:start] + replacement + restored_text[end:]
+        applied = False
+
+    if changes and not dry_run:
+        file_mode = stat.S_IMODE(candidate_file.stat().st_mode)
+        descriptor, temporary_name = tempfile.mkstemp(
+            dir=candidate_file.parent,
+            prefix=f".{candidate_file.name}.",
+            suffix=".restore",
+            text=True,
+        )
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as temporary_file:
+                temporary_file.write(restored_text)
+            os.chmod(temporary_name, file_mode)
+            os.replace(temporary_name, candidate_file)
+            applied = True
+        except Exception:
+            try:
+                os.unlink(temporary_name)
+            except FileNotFoundError:
+                pass
+            raise
+
+    return {
+        "success": True,
+        "reference_path": reference_path,
+        "candidate_path": candidate_path,
+        "dry_run": dry_run,
+        "changed": bool(changes),
+        "applied": applied,
+        "change_count": len(changes),
+        "ambiguous_blocks": ambiguous_blocks,
+        "changes": changes,
     }

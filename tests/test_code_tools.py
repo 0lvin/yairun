@@ -6,6 +6,7 @@ from yairun_cli.code_tools import (
     find_code_duplicates,
     list_code_blocks,
     normalize_code,
+    restore_comments,
 )
 
 
@@ -154,3 +155,66 @@ def test_list_code_blocks_rejects_unbalanced_source(tmp_path):
     result = client._execute_list_code_blocks("broken.c")
 
     assert "Unclosed opening brace" in result["error"]
+
+
+def test_restore_comments_dry_run_then_apply_equivalent_file(tmp_path):
+    """Preview and then apply whole-file restoration for equivalent C code."""
+    reference = tmp_path / "reference.c"
+    candidate = tmp_path / "candidate.c"
+    source = "/* license */\nint run(void) {\n    return 1;\n}\n"
+    reference.write_text(source, encoding="utf-8")
+    candidate.write_text("int run(void){return 1;// generated\n}\n", encoding="utf-8")
+
+    preview = restore_comments(str(tmp_path), "reference.c", "candidate.c")
+
+    assert preview["dry_run"] is True
+    assert preview["changed"] is True
+    assert preview["changes"][0]["kind"] == "whole_file"
+    assert "license" not in candidate.read_text(encoding="utf-8")
+
+    applied = restore_comments(
+        str(tmp_path), "reference.c", "candidate.c", dry_run=False
+    )
+    assert applied["applied"] is True
+    assert candidate.read_text(encoding="utf-8") == source
+
+
+def test_restore_comments_matches_only_equivalent_top_level_blocks(tmp_path):
+    """Restore a matching function while leaving a changed function untouched."""
+    (tmp_path / "reference.c").write_text(
+        "/* add note */\nint add(int n) { return n + 1; }\n"
+        "int keep(int n) { return n * 2; }\n",
+        encoding="utf-8",
+    )
+    candidate = tmp_path / "candidate.c"
+    candidate.write_text(
+        "int add(int n){return n+1;}\nint keep(int n){return n*3;}\n",
+        encoding="utf-8",
+    )
+
+    result = restore_comments(
+        str(tmp_path), "reference.c", "candidate.c", dry_run=False
+    )
+
+    assert result["change_count"] == 1
+    assert result["changes"][0]["header"] == "int add(int n)"
+    assert candidate.read_text(encoding="utf-8") == (
+        "/* add note */\nint add(int n) { return n + 1; }\n"
+        "int keep(int n){return n*3;}\n"
+    )
+
+
+def test_restore_comments_skips_ambiguous_reference_blocks(tmp_path):
+    """Skip candidates when multiple reference blocks have the same code hash."""
+    (tmp_path / "reference.c").write_text(
+        "if (ready) { run(); }\nif (ready) { run(); }\n",
+        encoding="utf-8",
+    )
+    candidate = tmp_path / "candidate.c"
+    candidate.write_text("if (ready){/*candidate*/run();}\n", encoding="utf-8")
+    client = GeminiClient(api_key="test", workspace_root=str(tmp_path))
+
+    result = client._execute_restore_comments("reference.c", "candidate.c")
+
+    assert result["change_count"] == 0
+    assert result["ambiguous_blocks"] == 1
