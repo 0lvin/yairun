@@ -19,6 +19,7 @@ from typing import Any
 
 from .agents import AgentManager
 from .aiml import AIMLManager
+from .code_tools import CodeToolError, compare_files
 from .skills import SkillManager
 
 logger = logging.getLogger(__name__)
@@ -59,6 +60,36 @@ HttpTransport = Callable[[urllib.request.Request], tuple[int, Mapping[str, str],
 
 TOOLS = {
     "functionDeclarations": [
+        {
+            "name": "compare_files",
+            "description": "Compare two text files exactly and after optional comment and whitespace normalization.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "reference_path": {
+                        "type": "string",
+                        "description": "Reference file path relative to workspace root.",
+                    },
+                    "candidate_path": {
+                        "type": "string",
+                        "description": "Candidate file path relative to workspace root.",
+                    },
+                    "ignore_comments": {
+                        "type": "boolean",
+                        "description": "Ignore C/C++/ASL or Python comments before comparison.",
+                    },
+                    "ignore_whitespace": {
+                        "type": "boolean",
+                        "description": "Collapse whitespace before comparison.",
+                    },
+                    "language": {
+                        "type": "string",
+                        "description": "Optional syntax: auto, plain, python, c, cpp, h, hpp, or asl.",
+                    },
+                },
+                "required": ["reference_path", "candidate_path"],
+            },
+        },
         {
             "name": "edit_file",
             "description": "Replace text within a file in the workspace (optionally restricted to start_line and end_line).",
@@ -483,7 +514,7 @@ class GeminiClient:
         """
         tool_announcement = (
             "System Tool Capability: You have access to built-in tools for file system and execution: "
-            "'read_file', 'write_file', 'edit_file', 'apply_patch', 'list_directory', 'search_files', 'run_shell_command', 'execute_script', 'activate_skill', 'activate_agent', 'delegate_agent', and 'investigate_codebase'. "
+            "'read_file', 'write_file', 'edit_file', 'apply_patch', 'list_directory', 'search_files', 'compare_files', 'run_shell_command', 'execute_script', 'activate_skill', 'activate_agent', 'delegate_agent', and 'investigate_codebase'. "
             "You can call these functions to work in the workspace, activate instructions, or delegate a text-only task."
         )
         parts = [tool_announcement]
@@ -727,6 +758,7 @@ class GeminiClient:
         if error:
             return {"error": error}
         handlers: dict[str, Callable[..., dict[str, Any]]] = {
+            "compare_files": self._execute_compare_files,
             "read_file": self._execute_read_file,
             "write_file": self._execute_write_file,
             "edit_file": self._execute_edit_file,
@@ -746,6 +778,32 @@ class GeminiClient:
         if name == "delegate_agent":
             return handler(**args, temperature=temperature)
         return handler(**args)
+
+    def _execute_compare_files(
+        self,
+        reference_path: str,
+        candidate_path: str,
+        ignore_comments: bool = False,
+        ignore_whitespace: bool = False,
+        language: str | None = None,
+    ) -> dict[str, Any]:
+        """Compare two workspace files with optional source normalization."""
+        print(
+            f"[Tool Execution: compare_files('{reference_path}', '{candidate_path}')]"
+        )
+        try:
+            if language is not None and language.lower() == "auto":
+                language = None
+            return compare_files(
+                self.workspace_root,
+                reference_path,
+                candidate_path,
+                ignore_comments,
+                ignore_whitespace,
+                language,
+            )
+        except CodeToolError as error:
+            return {"error": str(error)}
 
     def _execute_read_file(
         self,
